@@ -30,6 +30,23 @@ bun run start
 - `PORT`：服务监听端口（默认 `3000`）
 - `SUB_OK_PASSWORD`：管理面板访问密码（优先级高于 `config.json` 中的 `password`）。若未通过环境变量或 `config.json` 配置密码，交互式终端启动时会提示通过命令行设置并保存到 `config.json`；非交互式环境下会直接拒绝启动。
 
+## 单文件编译与部署
+
+基于 Bun 1.5 单文件可执行编译，支持本地打包及 SSH 远程原子部署：
+
+```bash
+# 本地编译单文件到 dist/sub-ok
+bun run build
+# 或通过部署脚本（自动执行 typecheck + test + 编译）
+./scripts/deploy.sh
+
+# 交叉编译并部署到远程 Linux 服务器（默认 target=bun-linux-x64）
+./scripts/deploy.sh user@your-server /opt/sub-ok
+
+# 指定架构并自动重启 systemd 服务
+TARGET=bun-linux-arm64 SERVICE_NAME=sub-ok ./scripts/deploy.sh user@your-server /opt/sub-ok
+```
+
 ## 开发与测试
 
 ```bash
