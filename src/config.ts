@@ -34,3 +34,11 @@ export async function loadConfig(path = "./config.json"): Promise<Config> {
     subscriptions,
   };
 }
+
+export async function saveConfig(config: Config, path = "./config.json"): Promise<void> {
+  const payload: Config = {
+    ...(config.filter ? { filter: config.filter } : {}),
+    subscriptions: config.subscriptions,
+  };
+  await Bun.write(path, `${JSON.stringify(payload, null, 2)}\n`);
+}
