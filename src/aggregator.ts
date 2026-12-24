@@ -31,12 +31,7 @@ function safeDecodeURIComponent(str: string): string {
   }
 }
 
-export async function aggregateSubscriptions(
-  subs: Subscription[],
-  filter?: string,
-  timeoutMs = 10000,
-): Promise<string> {
-  const lists = await Promise.all(subs.map((sub) => fetchSubscription(sub, timeoutMs)));
+export function encodeNodes(lists: string[][], filter?: string): string {
   let nodes = Array.from(new Set(lists.flat()));
   if (filter) {
     const regex = new RegExp(filter);

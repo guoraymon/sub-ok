@@ -16,6 +16,7 @@ import {
 interface Subscription {
   name: string;
   url: string;
+  updatedAt: string | null;
 }
 
 interface SubscriptionsResponse {
@@ -41,7 +42,8 @@ export function App() {
   const [subscriptions, setSubscriptions] = useState<Subscription[]>([]);
   const [lastUpdatedAt, setLastUpdatedAt] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
-  const [refreshing, setRefreshing] = useState(false);
+  const [refreshingAll, setRefreshingAll] = useState(false);
+  const [refreshingIndex, setRefreshingIndex] = useState<number | null>(null);
   const [copied, setCopied] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -53,14 +55,17 @@ export function App() {
 
   const subUrl = `${window.location.origin}/sub`;
 
+  const applyResponse = (data: SubscriptionsResponse) => {
+    setSubscriptions(data.subscriptions);
+    setLastUpdatedAt(data.lastUpdatedAt);
+  };
+
   const fetchList = useCallback(async () => {
     try {
       setError(null);
       const res = await fetch("/api/subscriptions");
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      const data = (await res.json()) as SubscriptionsResponse;
-      setSubscriptions(data.subscriptions);
-      setLastUpdatedAt(data.lastUpdatedAt);
+      applyResponse((await res.json()) as SubscriptionsResponse);
     } catch (err) {
       setError(err instanceof Error ? err.message : "加载订阅失败");
     } finally {
@@ -78,18 +83,31 @@ export function App() {
     setTimeout(() => setCopied(false), 1500);
   };
 
-  const handleRefresh = async () => {
-    setRefreshing(true);
+  const handleRefreshAll = async () => {
+    setRefreshingAll(true);
     setError(null);
     try {
       const res = await fetch("/api/refresh", { method: "POST" });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      const data = (await res.json()) as { lastUpdatedAt: string };
-      setLastUpdatedAt(data.lastUpdatedAt);
+      applyResponse((await res.json()) as SubscriptionsResponse);
     } catch (err) {
       setError(err instanceof Error ? err.message : "刷新订阅失败");
     } finally {
-      setRefreshing(false);
+      setRefreshingAll(false);
+    }
+  };
+
+  const handleRefreshOne = async (idx: number) => {
+    setRefreshingIndex(idx);
+    setError(null);
+    try {
+      const res = await fetch(`/api/subscriptions/${idx}/refresh`, { method: "POST" });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      applyResponse((await res.json()) as SubscriptionsResponse);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "刷新订阅失败");
+    } finally {
+      setRefreshingIndex(null);
     }
   };
 
@@ -123,9 +141,7 @@ export function App() {
         body: JSON.stringify({ name: name.trim(), url: url.trim() }),
       });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      const data = (await res.json()) as SubscriptionsResponse;
-      setSubscriptions(data.subscriptions);
-      setLastUpdatedAt(data.lastUpdatedAt);
+      applyResponse((await res.json()) as SubscriptionsResponse);
       setDialogOpen(false);
     } catch (err) {
       setError(err instanceof Error ? err.message : "保存失败");
@@ -141,16 +157,14 @@ export function App() {
     try {
       const res = await fetch(`/api/subscriptions/${idx}`, { method: "DELETE" });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      const data = (await res.json()) as SubscriptionsResponse;
-      setSubscriptions(data.subscriptions);
-      setLastUpdatedAt(data.lastUpdatedAt);
+      applyResponse((await res.json()) as SubscriptionsResponse);
     } catch (err) {
       setError(err instanceof Error ? err.message : "删除失败");
     }
   };
 
   return (
-    <main className="mx-auto max-w-4xl space-y-6 p-6">
+    <main className="mx-auto max-w-5xl space-y-6 p-6">
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
           <h1 className="text-2xl font-semibold tracking-tight">sub-ok 管理面板</h1>
@@ -165,9 +179,14 @@ export function App() {
             {copied ? <Check className="h-4 w-4" /> : <Copy className="h-4 w-4" />}
             {copied ? "已复制" : "复制订阅地址"}
           </Button>
-          <Button variant="outline" size="sm" onClick={handleRefresh} disabled={refreshing}>
-            <RefreshCw className={`h-4 w-4 ${refreshing ? "animate-spin" : ""}`} />
-            {refreshing ? "刷新中..." : "立即刷新"}
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={handleRefreshAll}
+            disabled={refreshingAll || refreshingIndex !== null}
+          >
+            <RefreshCw className={`h-4 w-4 ${refreshingAll ? "animate-spin" : ""}`} />
+            {refreshingAll ? "刷新中..." : "全部刷新"}
           </Button>
           <Button size="sm" onClick={openAddDialog}>
             <Plus className="h-4 w-4" />
@@ -200,40 +219,58 @@ export function App() {
             <Table>
               <TableHeader>
                 <TableRow>
-                  <TableHead className="w-40">名称</TableHead>
+                  <TableHead className="w-36">名称</TableHead>
                   <TableHead>订阅地址</TableHead>
-                  <TableHead className="w-28 text-right">操作</TableHead>
+                  <TableHead className="w-44">更新时间</TableHead>
+                  <TableHead className="w-32 text-right">操作</TableHead>
                 </TableRow>
               </TableHeader>
               <TableBody>
-                {subscriptions.map((sub, idx) => (
-                  <TableRow key={`${sub.name}-${idx}`}>
-                    <TableCell className="font-medium">{sub.name}</TableCell>
-                    <TableCell className="max-w-md truncate font-mono text-xs text-muted-foreground">
-                      {sub.url}
-                    </TableCell>
-                    <TableCell className="text-right">
-                      <div className="inline-flex items-center gap-1">
-                        <Button
-                          variant="ghost"
-                          size="icon"
-                          aria-label="编辑"
-                          onClick={() => openEditDialog(idx, sub)}
-                        >
-                          <Pencil className="h-4 w-4" />
-                        </Button>
-                        <Button
-                          variant="ghost"
-                          size="icon"
-                          aria-label="删除"
-                          onClick={() => handleDelete(idx, sub)}
-                        >
-                          <Trash2 className="h-4 w-4 text-destructive" />
-                        </Button>
-                      </div>
-                    </TableCell>
-                  </TableRow>
-                ))}
+                {subscriptions.map((sub, idx) => {
+                  const isRefreshing = refreshingAll || refreshingIndex === idx;
+                  return (
+                    <TableRow key={`${sub.name}-${idx}`}>
+                      <TableCell className="font-medium">{sub.name}</TableCell>
+                      <TableCell className="max-w-sm truncate font-mono text-xs text-muted-foreground">
+                        {sub.url}
+                      </TableCell>
+                      <TableCell className="whitespace-nowrap text-xs text-muted-foreground">
+                        {formatTime(sub.updatedAt)}
+                      </TableCell>
+                      <TableCell className="text-right">
+                        <div className="inline-flex items-center gap-1">
+                          <Button
+                            variant="ghost"
+                            size="icon"
+                            aria-label="更新"
+                            disabled={isRefreshing}
+                            onClick={() => handleRefreshOne(idx)}
+                          >
+                            <RefreshCw
+                              className={`h-4 w-4 ${isRefreshing ? "animate-spin" : ""}`}
+                            />
+                          </Button>
+                          <Button
+                            variant="ghost"
+                            size="icon"
+                            aria-label="编辑"
+                            onClick={() => openEditDialog(idx, sub)}
+                          >
+                            <Pencil className="h-4 w-4" />
+                          </Button>
+                          <Button
+                            variant="ghost"
+                            size="icon"
+                            aria-label="删除"
+                            onClick={() => handleDelete(idx, sub)}
+                          >
+                            <Trash2 className="h-4 w-4 text-destructive" />
+                          </Button>
+                        </div>
+                      </TableCell>
+                    </TableRow>
+                  );
+                })}
               </TableBody>
             </Table>
           )}

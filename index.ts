@@ -1,28 +1,47 @@
-import { aggregateSubscriptions } from "./src/aggregator";
-import { loadConfig, saveConfig, type Subscription } from "./src/config";
+import { encodeNodes, fetchSubscription } from "./src/aggregator";
+import { loadCache, saveCache, type CacheStore, type SubCacheItem } from "./src/cache";
+import { loadConfig, saveConfig, type Config, type Subscription } from "./src/config";
 import indexHtml from "./web/index.html";
 
 const port = Number(process.env.PORT ?? 3000);
 const CACHE_TTL_MS = 10 * 60 * 1000;
 
-interface CacheEntry {
-  data: string;
-  updatedAt: string;
-  expiresAt: number;
-}
+const cache: CacheStore = await loadCache();
 
-let cache: CacheEntry | null = null;
-
-async function refreshCache(): Promise<CacheEntry> {
-  const config = await loadConfig();
-  const encoded = await aggregateSubscriptions(config.subscriptions, config.filter);
+async function refreshOne(sub: Subscription): Promise<SubCacheItem> {
+  const nodes = await fetchSubscription(sub);
   const now = Date.now();
-  cache = {
-    data: encoded,
+  const item: SubCacheItem = {
+    nodes,
     updatedAt: new Date(now).toISOString(),
     expiresAt: now + CACHE_TTL_MS,
   };
-  return cache;
+  cache[sub.url] = item;
+  await saveCache(cache);
+  return item;
+}
+
+function pruneCache(subs: Subscription[]): void {
+  const urls = new Set(subs.map((s) => s.url));
+  for (const key of Object.keys(cache)) {
+    if (!urls.has(key)) delete cache[key];
+  }
+}
+
+function buildListResponse(config: Config) {
+  const subscriptions = config.subscriptions.map((sub) => ({
+    ...sub,
+    updatedAt: cache[sub.url]?.updatedAt ?? null,
+  }));
+  const updatedTimes = subscriptions
+    .map((s) => s.updatedAt)
+    .filter((t): t is string => t !== null)
+    .sort();
+  return {
+    subscriptions,
+    filter: config.filter ?? "",
+    lastUpdatedAt: updatedTimes.at(-1) ?? null,
+  };
 }
 
 function parseSubscriptionBody(body: unknown): Subscription | null {
@@ -52,11 +71,20 @@ const server = Bun.serve({
     if (req.method === "GET" && url.pathname === "/sub") {
       try {
         const forceRefresh = url.searchParams.get("refresh") === "1";
-        const entry =
-          !forceRefresh && cache && Date.now() < cache.expiresAt
-            ? cache
-            : await refreshCache();
-        return new Response(entry.data, {
+        const config = await loadConfig();
+        const now = Date.now();
+        const lists = await Promise.all(
+          config.subscriptions.map(async (sub) => {
+            const cached = cache[sub.url];
+            if (!forceRefresh && cached && now < cached.expiresAt) {
+              return cached.nodes;
+            }
+            const item = await refreshOne(sub);
+            return item.nodes;
+          }),
+        );
+        const encoded = encodeNodes(lists, config.filter);
+        return new Response(encoded, {
           headers: { "content-type": "text/plain; charset=utf-8" },
         });
       } catch (err) {
@@ -68,11 +96,7 @@ const server = Bun.serve({
     if (url.pathname === "/api/subscriptions" && req.method === "GET") {
       try {
         const config = await loadConfig();
-        return Response.json({
-          subscriptions: config.subscriptions,
-          filter: config.filter ?? "",
-          lastUpdatedAt: cache?.updatedAt ?? null,
-        });
+        return Response.json(buildListResponse(config));
       } catch (err) {
         console.error("[sub-ok] failed to load subscriptions:", err);
         return Response.json({ error: "Failed to load config" }, { status: 500 });
@@ -88,18 +112,26 @@ const server = Bun.serve({
         const config = await loadConfig();
         config.subscriptions.push(sub);
         await saveConfig(config);
-        cache = null;
-        return Response.json(
-          {
-            subscriptions: config.subscriptions,
-            filter: config.filter ?? "",
-            lastUpdatedAt: null,
-          },
-          { status: 201 },
-        );
+        return Response.json(buildListResponse(config), { status: 201 });
       } catch (err) {
         console.error("[sub-ok] failed to add subscription:", err);
         return Response.json({ error: "Failed to add subscription" }, { status: 500 });
+      }
+    }
+
+    const refreshOneMatch = url.pathname.match(/^\/api\/subscriptions\/([^/]+)\/refresh$/);
+    if (refreshOneMatch && req.method === "POST") {
+      try {
+        const config = await loadConfig();
+        const idx = parseIndex(refreshOneMatch[1]!, config.subscriptions.length);
+        if (idx === null) {
+          return Response.json({ error: "Subscription not found" }, { status: 404 });
+        }
+        await refreshOne(config.subscriptions[idx]!);
+        return Response.json(buildListResponse(config));
+      } catch (err) {
+        console.error("[sub-ok] failed to refresh subscription:", err);
+        return Response.json({ error: "Failed to refresh subscription" }, { status: 500 });
       }
     }
 
@@ -123,12 +155,9 @@ const server = Bun.serve({
         }
 
         await saveConfig(config);
-        cache = null;
-        return Response.json({
-          subscriptions: config.subscriptions,
-          filter: config.filter ?? "",
-          lastUpdatedAt: null,
-        });
+        pruneCache(config.subscriptions);
+        await saveCache(cache);
+        return Response.json(buildListResponse(config));
       } catch (err) {
         console.error("[sub-ok] failed to update subscription:", err);
         return Response.json({ error: "Failed to update subscription" }, { status: 500 });
@@ -137,8 +166,9 @@ const server = Bun.serve({
 
     if (url.pathname === "/api/refresh" && req.method === "POST") {
       try {
-        const entry = await refreshCache();
-        return Response.json({ lastUpdatedAt: entry.updatedAt });
+        const config = await loadConfig();
+        await Promise.all(config.subscriptions.map((sub) => refreshOne(sub)));
+        return Response.json(buildListResponse(config));
       } catch (err) {
         console.error("[sub-ok] failed to refresh subscriptions:", err);
         return Response.json({ error: "Failed to refresh subscriptions" }, { status: 500 });
