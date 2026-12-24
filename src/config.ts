@@ -1,3 +1,5 @@
+import { atomicWriteFile } from "./cache";
+
 export interface Subscription {
   name: string;
   url: string;
@@ -116,5 +118,5 @@ export async function saveConfig(config: Config, path = "./config.json"): Promis
       : {}),
     subscriptions: config.subscriptions,
   };
-  await Bun.write(path, `${JSON.stringify(payload, null, 2)}\n`);
+  await atomicWriteFile(path, `${JSON.stringify(payload, null, 2)}\n`);
 }

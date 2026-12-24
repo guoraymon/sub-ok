@@ -151,8 +151,11 @@ function refreshOne(sub: Subscription, ttlMs: number): Promise<SubCacheItem> {
       expiresAt: now + ttlMs,
       ...(result.error ? { error: result.error } : {}),
     };
-    cache[sub.url] = item;
-    await saveCache(cache);
+    const latestConfig = await loadConfig();
+    if (latestConfig.subscriptions.some((s) => s.url === sub.url)) {
+      cache[sub.url] = item;
+      await saveCache(cache);
+    }
     return item;
   })().finally(() => {
     inflightSubs.delete(sub.url);
@@ -327,8 +330,13 @@ function buildProxiesFromLists(config: Config, lists: string[][]) {
   }));
   const proxies = parseProxies(grouped);
   if (!config.filter) return proxies;
-  const regex = new RegExp(config.filter);
-  return proxies.filter((p) => regex.test(p.name));
+  try {
+    const regex = new RegExp(config.filter);
+    return proxies.filter((p) => regex.test(p.name));
+  } catch (err) {
+    console.warn(`[sub-ok] invalid filter regex "${config.filter}", skipping filter:`, err);
+    return proxies;
+  }
 }
 
 const server = Bun.serve({

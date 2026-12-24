@@ -1,3 +1,5 @@
+import { rename, unlink } from "node:fs/promises";
+
 export interface SubCacheItem {
   nodes: string[];
   updatedAt: string;
@@ -33,6 +35,26 @@ export async function loadCache(path = DEFAULT_CACHE_PATH): Promise<CacheStore> 
   }
 }
 
+const writeQueues = new Map<string, Promise<void>>();
+
+export function atomicWriteFile(path: string, content: string): Promise<void> {
+  const prev = writeQueues.get(path) ?? Promise.resolve();
+  const next = prev
+    .catch(() => {})
+    .then(async () => {
+      const tmpPath = `${path}.${process.pid}.${Date.now()}.${Math.random().toString(36).slice(2)}.tmp`;
+      try {
+        await Bun.write(tmpPath, content);
+        await rename(tmpPath, path);
+      } catch (err) {
+        await unlink(tmpPath).catch(() => {});
+        throw err;
+      }
+    });
+  writeQueues.set(path, next);
+  return next;
+}
+
 export async function saveCache(store: CacheStore, path = DEFAULT_CACHE_PATH): Promise<void> {
-  await Bun.write(path, JSON.stringify(store));
+  await atomicWriteFile(path, JSON.stringify(store));
 }

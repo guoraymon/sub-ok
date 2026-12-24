@@ -1,3 +1,4 @@
+import { atomicWriteFile } from "../cache";
 import { safeFetchText } from "../net";
 
 export interface ProxyGroupSpec {
@@ -241,7 +242,7 @@ export async function saveRulesCache(
   store: RulesCacheStore,
   path = DEFAULT_RULES_CACHE_PATH,
 ): Promise<void> {
-  await Bun.write(path, JSON.stringify(store));
+  await atomicWriteFile(path, JSON.stringify(store));
 }
 
 export async function fetchRules(ruleUrl: string, timeoutMs = 15000): Promise<RulesCache> {
