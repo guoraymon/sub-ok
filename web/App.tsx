@@ -114,9 +114,21 @@ export function App() {
     ? `${window.location.origin}/sub?token=${encodeURIComponent(subToken)}`
     : `${window.location.origin}/sub`;
 
-  const applyResponse = (data: SubscriptionsResponse) => {
+  const apiFetch = useCallback(async (input: string, init?: RequestInit): Promise<Response> => {
+    const res = await fetch(input, init);
+    if (res.status === 401) {
+      setAuthRequired(true);
+      setAuthenticated(false);
+      setLoginError("登录已失效，请重新登录");
+    }
+    return res;
+  }, []);
+
+  const applyResponse = (data: SubscriptionsResponse, syncFilter = false) => {
     setSubscriptions(data.subscriptions);
-    setFilter(data.filter);
+    if (syncFilter) {
+      setFilter(data.filter);
+    }
     setLastUpdatedAt(data.lastUpdatedAt);
     setAllNodeNames(data.allNodeNames);
     setSubToken(data.subToken ?? "");
@@ -132,19 +144,20 @@ export function App() {
     try {
       setError(null);
       const [subRes, rulesRes] = await Promise.all([
-        fetch("/api/subscriptions"),
-        fetch("/api/rules"),
+        apiFetch("/api/subscriptions"),
+        apiFetch("/api/rules"),
       ]);
+      if (subRes.status === 401 || rulesRes.status === 401) return;
       if (!subRes.ok) throw new Error(`HTTP ${subRes.status}`);
       if (!rulesRes.ok) throw new Error(`HTTP ${rulesRes.status}`);
-      applyResponse((await subRes.json()) as SubscriptionsResponse);
+      applyResponse((await subRes.json()) as SubscriptionsResponse, true);
       applyRulesResponse((await rulesRes.json()) as RulesResponse);
     } catch (err) {
       setError(err instanceof Error ? err.message : "加载配置失败");
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [apiFetch]);
 
   useEffect(() => {
     void (async () => {
@@ -201,16 +214,33 @@ export function App() {
   };
 
   const handleCopy = async () => {
-    await navigator.clipboard.writeText(subUrl);
-    setCopied(true);
-    setTimeout(() => setCopied(false), 1500);
+    try {
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(subUrl);
+      } else {
+        const textarea = document.createElement("textarea");
+        textarea.value = subUrl;
+        textarea.style.position = "fixed";
+        textarea.style.opacity = "0";
+        document.body.appendChild(textarea);
+        textarea.select();
+        const ok = document.execCommand("copy");
+        document.body.removeChild(textarea);
+        if (!ok) throw new Error("复制失败，请手动复制订阅地址");
+      }
+      setCopied(true);
+      setTimeout(() => setCopied(false), 1500);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "复制失败，请手动复制订阅地址");
+    }
   };
 
   const handleRefreshAll = async () => {
     setRefreshingAll(true);
     setError(null);
     try {
-      const res = await fetch("/api/refresh", { method: "POST" });
+      const res = await apiFetch("/api/refresh", { method: "POST" });
+      if (res.status === 401) return;
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       applyResponse((await res.json()) as SubscriptionsResponse);
     } catch (err) {
@@ -224,7 +254,8 @@ export function App() {
     setRefreshingIndex(idx);
     setError(null);
     try {
-      const res = await fetch(`/api/subscriptions/${idx}/refresh`, { method: "POST" });
+      const res = await apiFetch(`/api/subscriptions/${idx}/refresh`, { method: "POST" });
+      if (res.status === 401) return;
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       applyResponse((await res.json()) as SubscriptionsResponse);
     } catch (err) {
@@ -239,11 +270,12 @@ export function App() {
     setSavingFilter(true);
     setError(null);
     try {
-      const res = await fetch("/api/filter", {
+      const res = await apiFetch("/api/filter", {
         method: "PUT",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ filter: filter.trim() }),
       });
+      if (res.status === 401) return;
       const data = (await res.json()) as { filter?: string; error?: string };
       if (!res.ok) throw new Error(data.error ?? `HTTP ${res.status}`);
       setFilter(data.filter ?? "");
@@ -257,11 +289,12 @@ export function App() {
   const handleSelectActiveRule = async (targetUrl: string) => {
     setError(null);
     try {
-      const res = await fetch("/api/rules/active", {
+      const res = await apiFetch("/api/rules/active", {
         method: "PUT",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ activeRuleUrl: targetUrl }),
       });
+      if (res.status === 401) return;
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       applyRulesResponse((await res.json()) as RulesResponse);
     } catch (err) {
@@ -273,7 +306,8 @@ export function App() {
     setRefreshingRuleIndex(idx);
     setError(null);
     try {
-      const res = await fetch(`/api/rules/${idx}/refresh`, { method: "POST" });
+      const res = await apiFetch(`/api/rules/${idx}/refresh`, { method: "POST" });
+      if (res.status === 401) return;
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       applyRulesResponse((await res.json()) as RulesResponse);
     } catch (err) {
@@ -309,7 +343,7 @@ export function App() {
       const endpoint =
         editingRuleIndex === null ? "/api/rules" : `/api/rules/${editingRuleIndex}`;
       const method = editingRuleIndex === null ? "POST" : "PUT";
-      const res = await fetch(endpoint, {
+      const res = await apiFetch(endpoint, {
         method,
         headers: { "content-type": "application/json" },
         body: JSON.stringify({
@@ -318,6 +352,7 @@ export function App() {
           cacheTtlHours: Number(ruleTtlHours),
         }),
       });
+      if (res.status === 401) return;
       const data = (await res.json()) as RulesResponse & { error?: string };
       if (!res.ok) throw new Error(data.error ?? `HTTP ${res.status}`);
       applyRulesResponse(data);
@@ -334,7 +369,8 @@ export function App() {
 
     setError(null);
     try {
-      const res = await fetch(`/api/rules/${idx}`, { method: "DELETE" });
+      const res = await apiFetch(`/api/rules/${idx}`, { method: "DELETE" });
+      if (res.status === 401) return;
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       applyRulesResponse((await res.json()) as RulesResponse);
     } catch (err) {
@@ -351,11 +387,12 @@ export function App() {
         .split(/\r?\n/)
         .map((line) => line.trim())
         .filter((line) => line && !line.startsWith("#"));
-      const res = await fetch("/api/rules/custom", {
+      const res = await apiFetch("/api/rules/custom", {
         method: "PUT",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ customRules: lines }),
       });
+      if (res.status === 401) return;
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       applyRulesResponse((await res.json()) as RulesResponse);
     } catch (err) {
@@ -391,7 +428,7 @@ export function App() {
       const endpoint =
         editingIndex === null ? "/api/subscriptions" : `/api/subscriptions/${editingIndex}`;
       const method = editingIndex === null ? "POST" : "PUT";
-      const res = await fetch(endpoint, {
+      const res = await apiFetch(endpoint, {
         method,
         headers: { "content-type": "application/json" },
         body: JSON.stringify({
@@ -400,6 +437,7 @@ export function App() {
           cacheTtlMin: Number(cacheTtlMin),
         }),
       });
+      if (res.status === 401) return;
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       applyResponse((await res.json()) as SubscriptionsResponse);
       setDialogOpen(false);
@@ -415,7 +453,8 @@ export function App() {
 
     setError(null);
     try {
-      const res = await fetch(`/api/subscriptions/${idx}`, { method: "DELETE" });
+      const res = await apiFetch(`/api/subscriptions/${idx}`, { method: "DELETE" });
+      if (res.status === 401) return;
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       applyResponse((await res.json()) as SubscriptionsResponse);
     } catch (err) {
