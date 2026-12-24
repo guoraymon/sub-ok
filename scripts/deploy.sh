@@ -25,19 +25,8 @@ echo "==> Running typecheck and tests..."
 bun run typecheck
 bun test
 
-mkdir -p "$OUT_DIR"
-
-BUILD_ARGS=(build --compile --minify --outfile "$OUT_FILE" index.ts)
-if [[ -n "$TARGET" ]]; then
-  echo "==> Compiling single executable for target: ${TARGET}"
-  BUILD_ARGS=(build --compile --minify --target="$TARGET" --outfile "$OUT_FILE" index.ts)
-else
-  echo "==> Compiling single executable for current platform"
-fi
-
-bun "${BUILD_ARGS[@]}"
+OUT_FILE="$OUT_FILE" TARGET="$TARGET" bun scripts/build.ts
 chmod +x "$OUT_FILE"
-echo "==> Built: ${OUT_FILE}"
 
 if [[ -z "$REMOTE_HOST" ]]; then
   echo ""
@@ -53,7 +42,7 @@ ssh "$REMOTE_HOST" "chmod +x '${REMOTE_DIR}/sub-ok.new' && mv '${REMOTE_DIR}/sub
 
 if [[ -n "$SERVICE_NAME" ]]; then
   echo "==> Restarting systemd service: ${SERVICE_NAME}"
-  ssh "$REMOTE_HOST" "systemctl restart '${SERVICE_NAME}' && systemctl status '${SERVICE_NAME}' --no-pager -l"
+  ssh "$REMOTE_HOST" "if [[ \$(id -u) -eq 0 ]]; then systemctl restart '${SERVICE_NAME}' && systemctl status '${SERVICE_NAME}' --no-pager -l; else sudo -n systemctl restart '${SERVICE_NAME}' && sudo -n systemctl status '${SERVICE_NAME}' --no-pager -l; fi"
 fi
 
 echo "==> Deploy complete."
