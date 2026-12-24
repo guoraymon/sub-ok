@@ -70,33 +70,60 @@ export function buildClashYaml(
   rules: string[],
 ): string {
   const groups = buildProxyGroups(proxies, groupSpecs);
-  const validTargets = new Set(["DIRECT", "REJECT", ...groups.map((g) => g.name)]);
+  const validTargets = new Set([
+    "DIRECT",
+    "REJECT",
+    "REJECT-DROP",
+    "PASS",
+    ...groups.map((g) => g.name),
+    ...proxies.map((p) => p.name),
+  ]);
+
+  const validRules: string[] = [];
+  for (const rule of rules) {
+    const parts = rule.split(",").map((p) => p.trim());
+    const type = parts[0];
+    if (!type || !SUPPORTED_CLASH_RULE_TYPES.has(type)) continue;
+    const target = parts.at(-1) === "no-resolve" ? parts.at(-2) : parts.at(-1);
+    if (!target || !validTargets.has(target)) continue;
+    validRules.push(parts.join(","));
+  }
+
   const lines: string[] = [
     "mixed-port: 7890",
     "allow-lan: true",
     "mode: rule",
     "log-level: info",
     "",
-    "proxies:",
   ];
 
-  for (const proxy of proxies) {
-    lines.push(`  - ${JSON.stringify(proxy)}`);
+  if (proxies.length === 0) {
+    lines.push("proxies: []");
+  } else {
+    lines.push("proxies:");
+    for (const proxy of proxies) {
+      lines.push(`  - ${JSON.stringify(proxy)}`);
+    }
   }
 
-  lines.push("", "proxy-groups:");
-  for (const group of groups) {
-    lines.push(`  - ${JSON.stringify(group)}`);
+  lines.push("");
+  if (groups.length === 0) {
+    lines.push("proxy-groups: []");
+  } else {
+    lines.push("proxy-groups:");
+    for (const group of groups) {
+      lines.push(`  - ${JSON.stringify(group)}`);
+    }
   }
 
-  lines.push("", "rules:");
-  for (const rule of rules) {
-    const parts = rule.split(",");
-    const type = parts[0];
-    if (!type || !SUPPORTED_CLASH_RULE_TYPES.has(type)) continue;
-    const target = parts.at(-1) === "no-resolve" ? parts.at(-2) : parts.at(-1);
-    if (!target || !validTargets.has(target)) continue;
-    lines.push(`  - ${JSON.stringify(rule)}`);
+  lines.push("");
+  if (validRules.length === 0) {
+    lines.push("rules: []");
+  } else {
+    lines.push("rules:");
+    for (const rule of validRules) {
+      lines.push(`  - ${JSON.stringify(rule)}`);
+    }
   }
 
   return `${lines.join("\n")}\n`;
