@@ -1,5 +1,6 @@
 import { aggregateSubscriptions } from "./src/aggregator";
 import { loadConfig, saveConfig, type Subscription } from "./src/config";
+import indexHtml from "./web/index.html";
 
 const port = Number(process.env.PORT ?? 3000);
 const CACHE_TTL_MS = 10 * 60 * 1000;
@@ -42,6 +43,9 @@ function parseIndex(raw: string, length: number): number | null {
 
 const server = Bun.serve({
   port,
+  routes: {
+    "/": indexHtml,
+  },
   async fetch(req) {
     const url = new URL(req.url);
 
