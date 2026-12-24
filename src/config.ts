@@ -1,11 +1,13 @@
 export interface Subscription {
   name: string;
   url: string;
+  cacheTtlMin?: number;
 }
 
 export interface Config {
   filter?: string;
   ruleUrl?: string;
+  ruleCacheTtlHours?: number;
   subscriptions: Subscription[];
 }
 
@@ -30,12 +32,24 @@ export async function loadConfig(path = "./config.json"): Promise<Config> {
     if (!item || typeof item.name !== "string" || typeof item.url !== "string") {
       throw new Error(`Invalid subscription at index ${idx}: requires string "name" and "url"`);
     }
-    return { name: item.name.trim(), url: item.url.trim() };
+    const cacheTtlMin =
+      typeof item.cacheTtlMin === "number" && item.cacheTtlMin > 0
+        ? item.cacheTtlMin
+        : undefined;
+    return {
+      name: item.name.trim(),
+      url: item.url.trim(),
+      ...(cacheTtlMin ? { cacheTtlMin } : {}),
+    };
   });
 
   return {
     filter: raw.filter?.trim() || undefined,
     ruleUrl: raw.ruleUrl?.trim() || undefined,
+    ruleCacheTtlHours:
+      typeof raw.ruleCacheTtlHours === "number" && raw.ruleCacheTtlHours > 0
+        ? raw.ruleCacheTtlHours
+        : undefined,
     subscriptions,
   };
 }
@@ -44,6 +58,7 @@ export async function saveConfig(config: Config, path = "./config.json"): Promis
   const payload: Config = {
     ...(config.filter ? { filter: config.filter } : {}),
     ...(config.ruleUrl ? { ruleUrl: config.ruleUrl } : {}),
+    ...(config.ruleCacheTtlHours ? { ruleCacheTtlHours: config.ruleCacheTtlHours } : {}),
     subscriptions: config.subscriptions,
   };
   await Bun.write(path, `${JSON.stringify(payload, null, 2)}\n`);

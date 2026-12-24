@@ -16,6 +16,7 @@ import {
 interface Subscription {
   name: string;
   url: string;
+  cacheTtlMin: number;
   updatedAt: string | null;
   nodeCount: number;
   error: string | null;
@@ -30,6 +31,7 @@ interface SubscriptionsResponse {
 
 interface RulesResponse {
   ruleUrl: string;
+  ruleCacheTtlHours: number;
   updatedAt: string | null;
   groupCount: number;
   ruleCount: number;
@@ -62,7 +64,8 @@ export function App() {
   const [savingFilter, setSavingFilter] = useState(false);
 
   const [ruleUrl, setRuleUrl] = useState("");
-  const [rulesMeta, setRulesMeta] = useState<Omit<RulesResponse, "ruleUrl">>({
+  const [ruleCacheTtlHours, setRuleCacheTtlHours] = useState("24");
+  const [rulesMeta, setRulesMeta] = useState<Omit<RulesResponse, "ruleUrl" | "ruleCacheTtlHours">>({
     updatedAt: null,
     groupCount: 0,
     ruleCount: 0,
@@ -74,6 +77,7 @@ export function App() {
   const [editingIndex, setEditingIndex] = useState<number | null>(null);
   const [name, setName] = useState("");
   const [url, setUrl] = useState("");
+  const [cacheTtlMin, setCacheTtlMin] = useState("10");
   const [saving, setSaving] = useState(false);
 
   const subUrl = `${window.location.origin}/sub`;
@@ -87,6 +91,7 @@ export function App() {
 
   const applyRulesResponse = (data: RulesResponse) => {
     setRuleUrl(data.ruleUrl);
+    setRuleCacheTtlHours(String(data.ruleCacheTtlHours));
     setRulesMeta({
       updatedAt: data.updatedAt,
       groupCount: data.groupCount,
@@ -178,10 +183,14 @@ export function App() {
       const res = await fetch("/api/rules", {
         method: "PUT",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ ruleUrl: ruleUrl.trim() }),
+        body: JSON.stringify({
+          ruleUrl: ruleUrl.trim(),
+          ruleCacheTtlHours: Number(ruleCacheTtlHours),
+        }),
       });
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      applyRulesResponse((await res.json()) as RulesResponse);
+      const data = (await res.json()) as RulesResponse & { error?: string };
+      if (!res.ok) throw new Error(data.error ?? `HTTP ${res.status}`);
+      applyRulesResponse(data);
     } catch (err) {
       setError(err instanceof Error ? err.message : "保存分流规则失败");
     } finally {
@@ -207,6 +216,7 @@ export function App() {
     setEditingIndex(null);
     setName("");
     setUrl("");
+    setCacheTtlMin("10");
     setDialogOpen(true);
   };
 
@@ -214,6 +224,7 @@ export function App() {
     setEditingIndex(idx);
     setName(sub.name);
     setUrl(sub.url);
+    setCacheTtlMin(String(sub.cacheTtlMin));
     setDialogOpen(true);
   };
 
@@ -230,7 +241,11 @@ export function App() {
       const res = await fetch(endpoint, {
         method,
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ name: name.trim(), url: url.trim() }),
+        body: JSON.stringify({
+          name: name.trim(),
+          url: url.trim(),
+          cacheTtlMin: Number(cacheTtlMin),
+        }),
       });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       applyResponse((await res.json()) as SubscriptionsResponse);
@@ -386,7 +401,8 @@ export function App() {
                         )}
                       </TableCell>
                       <TableCell className="whitespace-nowrap text-xs text-muted-foreground">
-                        {formatTime(sub.updatedAt)}
+                        <div>{formatTime(sub.updatedAt)}</div>
+                        <div className="text-[11px] opacity-75">缓存 {sub.cacheTtlMin} 分钟</div>
                       </TableCell>
                       <TableCell className="text-right">
                         <div className="inline-flex items-center gap-1">
@@ -506,13 +522,26 @@ export function App() {
           </div>
         </CardHeader>
         <CardContent className="space-y-3">
-          <form onSubmit={handleSaveRuleUrl} className="flex gap-2">
+          <form onSubmit={handleSaveRuleUrl} className="flex flex-wrap gap-2">
             <Input
               type="url"
+              className="min-w-60 flex-1"
               placeholder="输入 ACL4SSR .ini 规则地址，例如 https://raw.githubusercontent.com/..."
               value={ruleUrl}
               onChange={(e) => setRuleUrl(e.target.value)}
             />
+            <div className="flex items-center gap-1.5">
+              <Input
+                type="number"
+                min="1"
+                className="w-24"
+                aria-label="规则缓存小时数"
+                value={ruleCacheTtlHours}
+                onChange={(e) => setRuleCacheTtlHours(e.target.value)}
+                required
+              />
+              <span className="whitespace-nowrap text-xs text-muted-foreground">小时</span>
+            </div>
             <Button type="submit" disabled={savingRule}>
               {savingRule ? "保存中..." : "保存"}
             </Button>
@@ -554,6 +583,19 @@ export function App() {
                 placeholder="https://..."
                 value={url}
                 onChange={(e) => setUrl(e.target.value)}
+                required
+              />
+            </div>
+            <div className="space-y-1.5">
+              <label className="text-sm font-medium" htmlFor="sub-ttl-input">
+                缓存时间（分钟）
+              </label>
+              <Input
+                id="sub-ttl-input"
+                type="number"
+                min="1"
+                value={cacheTtlMin}
+                onChange={(e) => setCacheTtlMin(e.target.value)}
                 required
               />
             </div>

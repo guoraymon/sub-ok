@@ -83,13 +83,28 @@ export function parseAclIni(content: string): {
   return { groups, rulesets };
 }
 
+export const SUPPORTED_CLASH_RULE_TYPES = new Set([
+  "DOMAIN",
+  "DOMAIN-SUFFIX",
+  "DOMAIN-KEYWORD",
+  "GEOIP",
+  "IP-CIDR",
+  "IP-CIDR6",
+  "SRC-IP-CIDR",
+  "SRC-PORT",
+  "DST-PORT",
+  "PROCESS-NAME",
+  "PROCESS-PATH",
+  "MATCH",
+]);
+
 function attachGroupToRule(ruleLine: string, group: string): string | null {
   const line = ruleLine.trim();
   if (!line || line.startsWith("#") || line.startsWith(";") || line.startsWith("//")) {
     return null;
   }
   const parts = line.split(",").map((p) => p.trim());
-  if (parts.length < 2) return null;
+  if (parts.length < 2 || !SUPPORTED_CLASH_RULE_TYPES.has(parts[0]!)) return null;
   if (parts.at(-1) === "no-resolve") {
     return [...parts.slice(0, -1), group, "no-resolve"].join(",");
   }

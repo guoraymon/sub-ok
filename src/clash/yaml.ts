@@ -1,5 +1,5 @@
 import type { ClashProxy } from "./proxy";
-import type { ProxyGroupSpec } from "./rules";
+import { SUPPORTED_CLASH_RULE_TYPES, type ProxyGroupSpec } from "./rules";
 
 function matchProxyNames(proxyNames: string[], filters: string[]): string[] {
   const matched: string[] = [];
@@ -34,10 +34,22 @@ export function buildProxyGroups(
   groupSpecs: ProxyGroupSpec[],
 ): ClashProxyGroup[] {
   const proxyNames = proxies.map((p) => p.name);
-  return groupSpecs.map((spec) => {
-    const members = Array.from(
-      new Set([...spec.refs, ...matchProxyNames(proxyNames, spec.filters)]),
-    );
+  const removedGroups = new Set<string>();
+
+  const preliminary = groupSpecs.map((spec) => {
+    const matched = matchProxyNames(proxyNames, spec.filters);
+    if (spec.refs.length === 0 && matched.length === 0) {
+      removedGroups.add(spec.name);
+    }
+    return { spec, matched };
+  });
+
+  const groups: ClashProxyGroup[] = [];
+  for (const { spec, matched } of preliminary) {
+    if (removedGroups.has(spec.name)) continue;
+
+    const refs = spec.refs.filter((r) => !removedGroups.has(r));
+    const members = Array.from(new Set([...refs, ...matched]));
     const group: ClashProxyGroup = {
       name: spec.name,
       type: spec.type,
@@ -46,8 +58,10 @@ export function buildProxyGroups(
     if (spec.url) group.url = spec.url;
     if (spec.interval) group.interval = spec.interval;
     if (spec.tolerance) group.tolerance = spec.tolerance;
-    return group;
-  });
+    groups.push(group);
+  }
+
+  return groups;
 }
 
 export function buildClashYaml(
@@ -56,6 +70,7 @@ export function buildClashYaml(
   rules: string[],
 ): string {
   const groups = buildProxyGroups(proxies, groupSpecs);
+  const validTargets = new Set(["DIRECT", "REJECT", ...groups.map((g) => g.name)]);
   const lines: string[] = [
     "mixed-port: 7890",
     "allow-lan: true",
@@ -76,6 +91,11 @@ export function buildClashYaml(
 
   lines.push("", "rules:");
   for (const rule of rules) {
+    const parts = rule.split(",");
+    const type = parts[0];
+    if (!type || !SUPPORTED_CLASH_RULE_TYPES.has(type)) continue;
+    const target = parts.at(-1) === "no-resolve" ? parts.at(-2) : parts.at(-1);
+    if (!target || !validTargets.has(target)) continue;
     lines.push(`  - ${JSON.stringify(rule)}`);
   }
 

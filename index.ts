@@ -7,37 +7,78 @@ import { loadConfig, saveConfig, type Config, type Subscription } from "./src/co
 import indexHtml from "./web/index.html";
 
 const port = Number(process.env.PORT ?? 3000);
-const CACHE_TTL_MS = 10 * 60 * 1000;
+const DEFAULT_SUB_TTL_MIN = 10;
+const DEFAULT_RULE_TTL_HOURS = 24;
 
 const cache: CacheStore = await loadCache();
 let rulesCache: RulesCache | null = await loadRulesCache();
+const inflightSubs = new Map<string, Promise<SubCacheItem>>();
+let inflightRules: Promise<RulesCache> | null = null;
 
-async function refreshOne(sub: Subscription): Promise<SubCacheItem> {
-  const result = await fetchSubscription(sub);
-  const now = Date.now();
-  const prev = cache[sub.url];
-  const item: SubCacheItem = {
-    nodes: result.error ? (prev?.nodes ?? []) : result.nodes,
-    updatedAt: new Date(now).toISOString(),
-    expiresAt: now + CACHE_TTL_MS,
-    ...(result.error ? { error: result.error } : {}),
-  };
-  cache[sub.url] = item;
-  await saveCache(cache);
-  return item;
+function isFresh(updatedAt: string, ttlMs: number): boolean {
+  return Date.now() - Date.parse(updatedAt) < ttlMs;
 }
 
-async function getOrRefreshRules(ruleUrl: string, forceRefresh: boolean): Promise<RulesCache> {
+function refreshOne(sub: Subscription, ttlMs: number): Promise<SubCacheItem> {
+  const existing = inflightSubs.get(sub.url);
+  if (existing) return existing;
+
+  const task = (async () => {
+    const result = await fetchSubscription(sub);
+    const now = Date.now();
+    const prev = cache[sub.url];
+    const item: SubCacheItem = {
+      nodes: result.error ? (prev?.nodes ?? []) : result.nodes,
+      updatedAt: new Date(now).toISOString(),
+      expiresAt: now + ttlMs,
+      ...(result.error ? { error: result.error } : {}),
+    };
+    cache[sub.url] = item;
+    await saveCache(cache);
+    return item;
+  })().finally(() => {
+    inflightSubs.delete(sub.url);
+  });
+
+  inflightSubs.set(sub.url, task);
+  return task;
+}
+
+async function getOrRefreshRules(
+  ruleUrl: string,
+  ttlMs: number,
+  forceRefresh: boolean,
+  fallbackToStale = true,
+): Promise<RulesCache> {
   if (
     !forceRefresh &&
     rulesCache &&
     rulesCache.url === ruleUrl &&
-    Date.now() < rulesCache.expiresAt
+    isFresh(rulesCache.updatedAt, ttlMs)
   ) {
     return rulesCache;
   }
-  rulesCache = await refreshRules(ruleUrl);
-  return rulesCache;
+
+  if (!inflightRules) {
+    inflightRules = refreshRules(ruleUrl)
+      .then((fresh) => {
+        rulesCache = fresh;
+        return fresh;
+      })
+      .finally(() => {
+        inflightRules = null;
+      });
+  }
+
+  try {
+    return await inflightRules;
+  } catch (err) {
+    if (fallbackToStale && rulesCache && rulesCache.url === ruleUrl) {
+      console.warn("[sub-ok] failed to refresh rules, using stale cache:", err);
+      return rulesCache;
+    }
+    throw err;
+  }
 }
 
 function pruneCache(subs: Subscription[]): void {
@@ -47,11 +88,16 @@ function pruneCache(subs: Subscription[]): void {
   }
 }
 
+function getSubTtlMs(sub: Subscription): number {
+  return (sub.cacheTtlMin ?? DEFAULT_SUB_TTL_MIN) * 60 * 1000;
+}
+
 function buildListResponse(config: Config) {
   const subscriptions = config.subscriptions.map((sub) => {
     const cached = cache[sub.url];
     return {
       ...sub,
+      cacheTtlMin: sub.cacheTtlMin ?? DEFAULT_SUB_TTL_MIN,
       updatedAt: cached?.updatedAt ?? null,
       nodeCount: cached?.nodes.length ?? 0,
       error: cached?.error ?? null,
@@ -84,6 +130,7 @@ function buildRulesResponse(config: Config) {
   const matched = rulesCache && rulesCache.url === config.ruleUrl ? rulesCache : null;
   return {
     ruleUrl: config.ruleUrl ?? "",
+    ruleCacheTtlHours: config.ruleCacheTtlHours ?? DEFAULT_RULE_TTL_HOURS,
     updatedAt: matched?.updatedAt ?? null,
     groupCount: matched?.groups.length ?? 0,
     ruleCount: matched?.rules.length ?? 0,
@@ -92,12 +139,23 @@ function buildRulesResponse(config: Config) {
 
 function parseSubscriptionBody(body: unknown): Subscription | null {
   if (!body || typeof body !== "object") return null;
-  const { name, url } = body as Record<string, unknown>;
+  const { name, url, cacheTtlMin } = body as Record<string, unknown>;
   if (typeof name !== "string" || typeof url !== "string") return null;
   const trimmedName = name.trim();
   const trimmedUrl = url.trim();
   if (!trimmedName || !trimmedUrl) return null;
-  return { name: trimmedName, url: trimmedUrl };
+  const parsedTtl =
+    cacheTtlMin === undefined || cacheTtlMin === "" || cacheTtlMin === null
+      ? undefined
+      : Number(cacheTtlMin);
+  if (parsedTtl !== undefined && (!Number.isFinite(parsedTtl) || parsedTtl <= 0)) {
+    return null;
+  }
+  return {
+    name: trimmedName,
+    url: trimmedUrl,
+    ...(parsedTtl ? { cacheTtlMin: parsedTtl } : {}),
+  };
 }
 
 function parseIndex(raw: string, length: number): number | null {
@@ -134,21 +192,22 @@ const server = Bun.serve({
       try {
         const forceRefresh = url.searchParams.get("refresh") === "1";
         const config = await loadConfig();
-        const now = Date.now();
+        const ruleTtlMs = (config.ruleCacheTtlHours ?? DEFAULT_RULE_TTL_HOURS) * 60 * 60 * 1000;
         const lists = await Promise.all(
           config.subscriptions.map(async (sub) => {
+            const subTtlMs = getSubTtlMs(sub);
             const cached = cache[sub.url];
-            if (!forceRefresh && cached && now < cached.expiresAt) {
+            if (!forceRefresh && cached && isFresh(cached.updatedAt, subTtlMs)) {
               return cached.nodes;
             }
-            const item = await refreshOne(sub);
+            const item = await refreshOne(sub, subTtlMs);
             return item.nodes;
           }),
         );
 
         const proxies = buildProxiesFromLists(config, lists);
         const rules = config.ruleUrl
-          ? await getOrRefreshRules(config.ruleUrl, forceRefresh)
+          ? await getOrRefreshRules(config.ruleUrl, ruleTtlMs, forceRefresh)
           : null;
         const yaml = buildClashYaml(proxies, rules?.groups ?? [], rules?.rules ?? []);
         return new Response(yaml, {
@@ -194,7 +253,8 @@ const server = Bun.serve({
         if (idx === null) {
           return Response.json({ error: "Subscription not found" }, { status: 404 });
         }
-        await refreshOne(config.subscriptions[idx]!);
+        const targetSub = config.subscriptions[idx]!;
+        await refreshOne(targetSub, getSubTtlMs(targetSub));
         return Response.json(buildListResponse(config));
       } catch (err) {
         console.error("[sub-ok] failed to refresh subscription:", err);
@@ -234,7 +294,9 @@ const server = Bun.serve({
     if (url.pathname === "/api/refresh" && req.method === "POST") {
       try {
         const config = await loadConfig();
-        await Promise.all(config.subscriptions.map((sub) => refreshOne(sub)));
+        await Promise.all(
+          config.subscriptions.map((sub) => refreshOne(sub, getSubTtlMs(sub))),
+        );
         return Response.json(buildListResponse(config));
       } catch (err) {
         console.error("[sub-ok] failed to refresh subscriptions:", err);
@@ -282,8 +344,15 @@ const server = Bun.serve({
         if (typeof body?.ruleUrl !== "string") {
           return Response.json({ error: "Invalid ruleUrl" }, { status: 400 });
         }
+        const rawTtl = body.ruleCacheTtlHours;
+        const parsedTtl =
+          rawTtl === undefined || rawTtl === "" || rawTtl === null ? undefined : Number(rawTtl);
+        if (parsedTtl !== undefined && (!Number.isFinite(parsedTtl) || parsedTtl <= 0)) {
+          return Response.json({ error: "规则缓存时间必须为正数" }, { status: 400 });
+        }
         const config = await loadConfig();
         config.ruleUrl = body.ruleUrl.trim() || undefined;
+        config.ruleCacheTtlHours = parsedTtl;
         await saveConfig(config);
         return Response.json(buildRulesResponse(config));
       } catch (err) {
@@ -298,7 +367,8 @@ const server = Bun.serve({
         if (!config.ruleUrl) {
           return Response.json({ error: "ruleUrl is not configured" }, { status: 400 });
         }
-        await getOrRefreshRules(config.ruleUrl, true);
+        const ruleTtlMs = (config.ruleCacheTtlHours ?? DEFAULT_RULE_TTL_HOURS) * 60 * 60 * 1000;
+        await getOrRefreshRules(config.ruleUrl, ruleTtlMs, true, false);
         return Response.json(buildRulesResponse(config));
       } catch (err) {
         console.error("[sub-ok] failed to refresh rules:", err);
