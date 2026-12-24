@@ -79,9 +79,36 @@ const SUPPORTED_RULE_TYPES = new Set([
 
 const BUILTIN_RULE_TARGETS = ["DIRECT", "REJECT", "REJECT-DROP", "PASS"];
 
+const FILTER_PRESETS: { label: string; pattern: string }[] = [
+  { label: "常用地区", pattern: "香港|日本|新加坡|美国|台湾|HK|JP|SG|US|TW" },
+  { label: "排除信息节点", pattern: "^(?!.*(到期|剩余|流量|官网|套餐|重置|群组)).*$" },
+  { label: "排除高倍率", pattern: "^(?!.*([2-9](\\.\\d+)?x|×[2-9]|[2-9]倍)).*$" },
+];
+
+type FilterViewTab = "all" | "matched" | "excluded";
+
+interface DeleteConfirmState {
+  kind: "subscription" | "rule";
+  index: number;
+  name: string;
+}
+
 function maskToken(token: string): string {
   if (token.length <= 10) return "••••••••";
   return `${token.slice(0, 4)}••••••••${token.slice(-4)}`;
+}
+
+function maskSubscriptionUrl(rawUrl: string): string {
+  try {
+    const parsed = new URL(rawUrl);
+    const tail = `${parsed.pathname}${parsed.search}${parsed.hash}`;
+    if (!tail || tail === "/") return `${parsed.origin}/`;
+    if (tail.length <= 12) return `${parsed.origin}/••••••`;
+    return `${parsed.origin}${tail.slice(0, 6)}••••••${tail.slice(-4)}`;
+  } catch {
+    if (rawUrl.length <= 16) return "••••••••";
+    return `${rawUrl.slice(0, 10)}••••••${rawUrl.slice(-4)}`;
+  }
 }
 
 function formatTime(iso: string | null): string {
@@ -113,6 +140,7 @@ export function App() {
   const [refreshingIndex, setRefreshingIndex] = useState<number | null>(null);
   const [copied, setCopied] = useState(false);
   const [showSubToken, setShowSubToken] = useState(false);
+  const [revealedSubUrls, setRevealedSubUrls] = useState<Record<number, boolean>>({});
   const [error, setError] = useState<string | null>(null);
 
   const [filter, setFilter] = useState("");
@@ -120,6 +148,7 @@ export function App() {
   const [allNodeNames, setAllNodeNames] = useState<string[]>([]);
   const [savingFilter, setSavingFilter] = useState(false);
   const [filterSavedHint, setFilterSavedHint] = useState(false);
+  const [filterViewTab, setFilterViewTab] = useState<FilterViewTab>("all");
 
   const [rules, setRules] = useState<RuleItem[]>([]);
   const [activeRuleUrl, setActiveRuleUrl] = useState("");
@@ -145,6 +174,10 @@ export function App() {
   const [ruleTtlHours, setRuleTtlHours] = useState("24");
   const [savingRule, setSavingRule] = useState(false);
   const [ruleDialogError, setRuleDialogError] = useState<string | null>(null);
+
+  const [deleteTarget, setDeleteTarget] = useState<DeleteConfirmState | null>(null);
+  const [deleting, setDeleting] = useState(false);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
 
   const subUrl = subToken
     ? `${window.location.origin}/sub?token=${encodeURIComponent(subToken)}`
@@ -449,18 +482,9 @@ export function App() {
     }
   };
 
-  const handleDeleteRule = async (idx: number, rule: RuleItem) => {
-    if (!window.confirm(`确定删除分流规则「${rule.name}」吗？`)) return;
-
-    setError(null);
-    try {
-      const res = await apiFetch(`/api/rules/${idx}`, { method: "DELETE" });
-      if (res.status === 401) return;
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      applyRulesResponse((await res.json()) as RulesResponse, false);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "删除分流规则失败");
-    }
+  const requestDeleteRule = (idx: number, rule: RuleItem) => {
+    setDeleteError(null);
+    setDeleteTarget({ kind: "rule", index: idx, name: rule.name });
   };
 
   const handleSaveCustomRules = async (e: React.FormEvent) => {
@@ -548,18 +572,40 @@ export function App() {
     }
   };
 
-  const handleDelete = async (idx: number, sub: Subscription) => {
-    if (!window.confirm(`确定删除订阅「${sub.name}」吗？`)) return;
+  const requestDeleteSubscription = (idx: number, sub: Subscription) => {
+    setDeleteError(null);
+    setDeleteTarget({ kind: "subscription", index: idx, name: sub.name });
+  };
 
-    setError(null);
+  const handleConfirmDelete = async () => {
+    if (!deleteTarget) return;
+    setDeleting(true);
+    setDeleteError(null);
     try {
-      const res = await apiFetch(`/api/subscriptions/${idx}`, { method: "DELETE" });
-      if (res.status === 401) return;
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      applyResponse((await res.json()) as SubscriptionsResponse);
+      if (deleteTarget.kind === "subscription") {
+        const res = await apiFetch(`/api/subscriptions/${deleteTarget.index}`, {
+          method: "DELETE",
+        });
+        if (res.status === 401) return;
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        applyResponse((await res.json()) as SubscriptionsResponse);
+        setRevealedSubUrls({});
+      } else {
+        const res = await apiFetch(`/api/rules/${deleteTarget.index}`, { method: "DELETE" });
+        if (res.status === 401) return;
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        applyRulesResponse((await res.json()) as RulesResponse, false);
+      }
+      setDeleteTarget(null);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "删除失败");
+      setDeleteError(err instanceof Error ? err.message : "删除失败");
+    } finally {
+      setDeleting(false);
     }
+  };
+
+  const toggleSubUrlReveal = (idx: number) => {
+    setRevealedSubUrls((prev) => ({ ...prev, [idx]: !prev[idx] }));
   };
 
   const filterDirty = filter.trim() !== savedFilter;
@@ -585,6 +631,7 @@ export function App() {
   })();
 
   const activeRule = rules.find((r) => r.url === activeRuleUrl) ?? null;
+  const hasGroupNamesField = Boolean(activeRule && Array.isArray(activeRule.groupNames));
   const activeGroupNames = activeRule?.groupNames ?? [];
   const quickInsertTargets = [
     ...activeGroupNames,
@@ -617,7 +664,8 @@ export function App() {
   };
 
   const customRuleWarnings = (() => {
-    const canCheckTargets = !activeRule || Boolean(activeRule.updatedAt);
+    const canCheckTargets =
+      !activeRule || (Boolean(activeRule.updatedAt) && hasGroupNamesField);
     const validTargets = new Set<string>([
       ...BUILTIN_RULE_TARGETS,
       ...activeGroupNames,
@@ -727,7 +775,7 @@ export function App() {
   }
 
   return (
-    <main className="mx-auto max-w-5xl space-y-6 p-6">
+    <main className="mx-auto max-w-5xl space-y-6 p-4 sm:p-6">
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
           <h1 className="text-2xl font-semibold tracking-tight">sub-ok 管理面板</h1>
@@ -745,8 +793,19 @@ export function App() {
       </div>
 
       {error && (
-        <div className="rounded-md border border-destructive/40 bg-destructive/10 px-4 py-3 text-sm text-destructive">
-          {error}
+        <div
+          role="alert"
+          className="fixed top-4 right-4 z-50 flex max-w-md items-start gap-3 rounded-md border border-destructive/40 bg-background px-4 py-3 text-sm text-destructive shadow-lg"
+        >
+          <span className="flex-1 break-words">{error}</span>
+          <button
+            type="button"
+            aria-label="关闭错误提示"
+            onClick={() => setError(null)}
+            className="shrink-0 text-destructive/70 hover:text-destructive"
+          >
+            ✕
+          </button>
         </div>
       )}
 
@@ -870,11 +929,11 @@ export function App() {
               暂无订阅，点击右上角「新增订阅」添加。
             </p>
           ) : (
-            <Table>
+            <Table className="min-w-[640px]">
               <TableHeader>
                 <TableRow>
                   <TableHead className="w-32">名称</TableHead>
-                  <TableHead>订阅地址</TableHead>
+                  <TableHead>订阅地址（默认脱敏）</TableHead>
                   <TableHead className="w-36">节点 / 状态</TableHead>
                   <TableHead className="w-40">更新时间</TableHead>
                   <TableHead className="w-28 text-right">操作</TableHead>
@@ -883,11 +942,29 @@ export function App() {
               <TableBody>
                 {subscriptions.map((sub, idx) => {
                   const isRefreshing = refreshingAll || refreshingIndex === idx;
+                  const isRevealed = Boolean(revealedSubUrls[idx]);
                   return (
                     <TableRow key={`${sub.name}-${idx}`}>
-                      <TableCell className="font-medium">{sub.name}</TableCell>
-                      <TableCell className="max-w-xs truncate font-mono text-xs text-muted-foreground">
-                        {sub.url}
+                      <TableCell className="font-medium whitespace-nowrap">{sub.name}</TableCell>
+                      <TableCell className="max-w-xs font-mono text-xs text-muted-foreground">
+                        <div className="flex items-center gap-1.5">
+                          <span className="truncate">
+                            {isRevealed ? sub.url : maskSubscriptionUrl(sub.url)}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => toggleSubUrlReveal(idx)}
+                            className="shrink-0 rounded p-1 text-muted-foreground transition-colors hover:bg-muted hover:text-foreground cursor-pointer"
+                            aria-label={isRevealed ? "隐藏完整订阅地址" : "查看完整订阅地址"}
+                            title={isRevealed ? "隐藏完整订阅地址" : "查看完整订阅地址"}
+                          >
+                            {isRevealed ? (
+                              <EyeOff className="h-3.5 w-3.5" />
+                            ) : (
+                              <Eye className="h-3.5 w-3.5" />
+                            )}
+                          </button>
+                        </div>
                       </TableCell>
                       <TableCell className="text-xs">
                         {sub.error ? (
@@ -910,7 +987,8 @@ export function App() {
                           <Button
                             variant="ghost"
                             size="icon"
-                            aria-label="更新"
+                            aria-label="更新订阅"
+                            title="立即拉取更新"
                             disabled={isRefreshing}
                             onClick={() => handleRefreshOne(idx)}
                           >
@@ -921,7 +999,8 @@ export function App() {
                           <Button
                             variant="ghost"
                             size="icon"
-                            aria-label="编辑"
+                            aria-label="编辑订阅"
+                            title="编辑订阅"
                             onClick={() => openEditDialog(idx, sub)}
                           >
                             <Pencil className="h-4 w-4" />
@@ -929,8 +1008,9 @@ export function App() {
                           <Button
                             variant="ghost"
                             size="icon"
-                            aria-label="删除"
-                            onClick={() => handleDelete(idx, sub)}
+                            aria-label="删除订阅"
+                            title="删除订阅"
+                            onClick={() => requestDeleteSubscription(idx, sub)}
                           >
                             <Trash2 className="h-4 w-4 text-destructive" />
                           </Button>
@@ -966,30 +1046,63 @@ export function App() {
           </div>
         </CardHeader>
         <CardContent className="space-y-4">
-          <form onSubmit={handleSaveFilter} className="flex items-center gap-2">
-            <Input
-              placeholder="输入正则表达式，留空表示不过滤"
-              value={filter}
-              onChange={(e) => {
-                setFilter(e.target.value);
-                if (filterSavedHint) setFilterSavedHint(false);
-              }}
-            />
-            <Button
-              type="submit"
-              disabled={savingFilter || filterPreview.invalid || !filterDirty}
-            >
-              {savingFilter ? (
-                "保存中..."
-              ) : filterSavedHint && !filterDirty ? (
-                <>
-                  <Check className="h-4 w-4" />
-                  已保存
-                </>
-              ) : (
-                "保存"
+          <form onSubmit={handleSaveFilter} className="space-y-2.5">
+            <div className="flex flex-wrap items-center gap-2">
+              <Input
+                className="min-w-[220px] flex-1 font-mono text-xs"
+                placeholder="输入正则表达式，留空表示不过滤"
+                value={filter}
+                onChange={(e) => {
+                  setFilter(e.target.value);
+                  if (filterSavedHint) setFilterSavedHint(false);
+                }}
+              />
+              <Button
+                type="submit"
+                disabled={savingFilter || filterPreview.invalid || !filterDirty}
+              >
+                {savingFilter ? (
+                  "保存中..."
+                ) : filterSavedHint && !filterDirty ? (
+                  <>
+                    <Check className="h-4 w-4" />
+                    已保存
+                  </>
+                ) : (
+                  "保存"
+                )}
+              </Button>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-1.5 text-xs">
+              <span className="text-muted-foreground">快捷正则：</span>
+              {FILTER_PRESETS.map((preset) => (
+                <button
+                  key={preset.label}
+                  type="button"
+                  onClick={() => {
+                    setFilter(preset.pattern);
+                    if (filterSavedHint) setFilterSavedHint(false);
+                  }}
+                  className="rounded border bg-muted/50 px-2 py-0.5 text-xs text-foreground transition-colors hover:bg-muted cursor-pointer"
+                  title={preset.pattern}
+                >
+                  {preset.label}
+                </button>
+              ))}
+              {filter && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setFilter("");
+                    if (filterSavedHint) setFilterSavedHint(false);
+                  }}
+                  className="rounded px-2 py-0.5 text-xs text-muted-foreground transition-colors hover:bg-muted hover:text-foreground cursor-pointer"
+                >
+                  清空
+                </button>
               )}
-            </Button>
+            </div>
           </form>
 
           {filterPreview.invalid ? (
@@ -997,32 +1110,66 @@ export function App() {
           ) : allNodeNames.length === 0 ? (
             <p className="text-xs text-muted-foreground">暂无缓存节点，请先刷新订阅。</p>
           ) : (
-            <div className="space-y-2">
-              <p className="text-xs text-muted-foreground">
-                保留{" "}
-                <span className="font-medium text-foreground">{filterPreview.matched.length}</span>{" "}
-                / 共 {allNodeNames.length} 个节点
-                {filterPreview.excluded.length > 0
-                  ? `（已过滤 ${filterPreview.excluded.length} 个）`
-                  : ""}
-              </p>
-              <div className="flex max-h-52 flex-wrap gap-1.5 overflow-auto rounded-md border p-3">
-                {filterPreview.matched.map((nodeName) => (
-                  <span
-                    key={`keep-${nodeName}`}
-                    className="rounded border border-emerald-500/30 bg-emerald-500/10 px-2 py-0.5 text-xs text-emerald-700 dark:text-emerald-400"
-                  >
-                    {nodeName}
-                  </span>
-                ))}
-                {filterPreview.excluded.map((nodeName) => (
-                  <span
-                    key={`drop-${nodeName}`}
-                    className="rounded bg-muted px-2 py-0.5 text-xs text-muted-foreground line-through opacity-55"
-                  >
-                    {nodeName}
-                  </span>
-                ))}
+            <div className="space-y-2.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <p className="text-xs text-muted-foreground">
+                  保留{" "}
+                  <span className="font-medium text-foreground">{filterPreview.matched.length}</span>{" "}
+                  / 共 {allNodeNames.length} 个节点
+                  {filterPreview.excluded.length > 0
+                    ? `（已过滤 ${filterPreview.excluded.length} 个）`
+                    : ""}
+                </p>
+
+                <div className="inline-flex rounded-md border bg-muted/40 p-0.5 text-xs">
+                  {(
+                    [
+                      { id: "all", label: `全部 (${allNodeNames.length})` },
+                      { id: "matched", label: `保留 (${filterPreview.matched.length})` },
+                      { id: "excluded", label: `已过滤 (${filterPreview.excluded.length})` },
+                    ] as const
+                  ).map((tab) => (
+                    <button
+                      key={tab.id}
+                      type="button"
+                      onClick={() => setFilterViewTab(tab.id)}
+                      className={`rounded px-2.5 py-1 transition-colors cursor-pointer ${
+                        filterViewTab === tab.id
+                          ? "bg-background font-medium text-foreground shadow-2xs"
+                          : "text-muted-foreground hover:text-foreground"
+                      }`}
+                    >
+                      {tab.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div className="flex max-h-56 flex-wrap gap-1.5 overflow-auto rounded-md border p-3">
+                {filterViewTab === "matched" && filterPreview.matched.length === 0 && (
+                  <span className="text-xs text-muted-foreground">当前条件下无保留节点</span>
+                )}
+                {filterViewTab === "excluded" && filterPreview.excluded.length === 0 && (
+                  <span className="text-xs text-muted-foreground">当前没有被过滤的节点</span>
+                )}
+                {(filterViewTab === "all" || filterViewTab === "matched") &&
+                  filterPreview.matched.map((nodeName) => (
+                    <span
+                      key={`keep-${nodeName}`}
+                      className="rounded border border-emerald-500/30 bg-emerald-500/10 px-2 py-0.5 text-xs text-emerald-700 dark:text-emerald-400"
+                    >
+                      {nodeName}
+                    </span>
+                  ))}
+                {(filterViewTab === "all" || filterViewTab === "excluded") &&
+                  filterPreview.excluded.map((nodeName) => (
+                    <span
+                      key={`drop-${nodeName}`}
+                      className="rounded bg-muted px-2 py-0.5 text-xs text-muted-foreground line-through opacity-55"
+                    >
+                      {nodeName}
+                    </span>
+                  ))}
               </div>
             </div>
           )}
@@ -1061,7 +1208,7 @@ export function App() {
               暂无分流规则，点击右上角「新增规则」添加。
             </p>
           ) : (
-            <Table>
+            <Table className="min-w-[680px]">
               <TableHeader>
                 <TableRow>
                   <TableHead className="w-16">启用</TableHead>
@@ -1091,6 +1238,7 @@ export function App() {
                           onClick={() => handleSelectActiveRule(isActive ? "" : rule.url)}
                           className="h-4 w-4 cursor-pointer accent-primary"
                           aria-label={isActive ? `取消启用 ${rule.name}` : `启用 ${rule.name}`}
+                          title={isActive ? "点击取消启用" : "点击启用该分流规则"}
                         />
                       </TableCell>
                       <TableCell className="font-medium">
@@ -1103,7 +1251,10 @@ export function App() {
                           )}
                         </div>
                       </TableCell>
-                      <TableCell className="max-w-xs truncate font-mono text-xs text-muted-foreground">
+                      <TableCell
+                        className="max-w-xs truncate font-mono text-xs text-muted-foreground"
+                        title={rule.url}
+                      >
                         {rule.url}
                       </TableCell>
                       <TableCell className="text-xs text-muted-foreground">
@@ -1121,6 +1272,7 @@ export function App() {
                             variant="ghost"
                             size="icon"
                             aria-label="更新规则"
+                            title="立即更新规则缓存"
                             disabled={isRefreshing}
                             onClick={() => handleRefreshRule(idx)}
                           >
@@ -1132,6 +1284,7 @@ export function App() {
                             variant="ghost"
                             size="icon"
                             aria-label="编辑规则"
+                            title="编辑规则"
                             onClick={() => openEditRuleDialog(idx, rule)}
                           >
                             <Pencil className="h-4 w-4" />
@@ -1140,7 +1293,8 @@ export function App() {
                             variant="ghost"
                             size="icon"
                             aria-label="删除规则"
-                            onClick={() => handleDeleteRule(idx, rule)}
+                            title="删除规则"
+                            onClick={() => requestDeleteRule(idx, rule)}
                           >
                             <Trash2 className="h-4 w-4 text-destructive" />
                           </Button>
@@ -1362,6 +1516,56 @@ export function App() {
             </Button>
           </DialogFooter>
         </form>
+      </Dialog>
+
+      <Dialog
+        open={deleteTarget !== null}
+        onOpenChange={(open) => {
+          if (!open && !deleting) {
+            setDeleteTarget(null);
+            setDeleteError(null);
+          }
+        }}
+      >
+        <DialogHeader>
+          <DialogTitle>
+            {deleteTarget?.kind === "subscription" ? "确认删除订阅" : "确认删除分流规则"}
+          </DialogTitle>
+        </DialogHeader>
+        <div className="space-y-3 text-sm text-muted-foreground">
+          {deleteError && (
+            <div className="rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-xs text-destructive">
+              {deleteError}
+            </div>
+          )}
+          <p>
+            确定要删除
+            {deleteTarget?.kind === "subscription" ? "订阅" : "分流规则"}「
+            <span className="font-medium text-foreground">{deleteTarget?.name}</span>
+            」吗？此操作会同时清理其本地缓存，不可撤销。
+          </p>
+        </div>
+        <DialogFooter>
+          <Button
+            type="button"
+            variant="outline"
+            disabled={deleting}
+            onClick={() => {
+              setDeleteTarget(null);
+              setDeleteError(null);
+            }}
+          >
+            取消
+          </Button>
+          <Button
+            type="button"
+            variant="destructive"
+            disabled={deleting}
+            onClick={handleConfirmDelete}
+          >
+            {deleting ? "删除中..." : "确认删除"}
+          </Button>
+        </DialogFooter>
       </Dialog>
     </main>
   );

@@ -381,7 +381,9 @@ function buildRulesResponse(config: Config) {
     rules: config.rules.map((rule) => {
       const cached = rulesCache[rule.url];
       const effectiveGroups = cached
-        ? buildProxyGroups(filteredProxies, cached.groups).map((g) => g.name)
+        ? filteredProxies.length > 0
+          ? buildProxyGroups(filteredProxies, cached.groups).map((g) => g.name)
+          : cached.groups.map((g) => g.name)
         : [];
       return {
         ...rule,

@@ -26,12 +26,15 @@ export function Dialog({ open, onOpenChange, children }: DialogProps) {
       onClick={() => onOpenChange(false)}
     >
       <div
+        role="dialog"
+        aria-modal="true"
         className="relative w-full max-w-lg rounded-lg border bg-background p-6 shadow-lg"
         onClick={(e) => e.stopPropagation()}
       >
         <button
           type="button"
-          aria-label="Close"
+          aria-label="关闭"
+          title="关闭"
           onClick={() => onOpenChange(false)}
           className="absolute right-4 top-4 rounded-sm opacity-70 transition-opacity hover:opacity-100 cursor-pointer"
         >

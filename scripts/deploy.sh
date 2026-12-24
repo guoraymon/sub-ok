@@ -30,17 +30,14 @@ bun test
 
 mkdir -p "$OUT_DIR"
 
-BUILD_ARGS=(build --compile --minify --outfile "$OUT_FILE" index.ts)
 if [[ -n "$TARGET" ]]; then
   echo "==> Compiling single executable for target: ${TARGET}"
-  BUILD_ARGS=(build --compile --minify --target="$TARGET" --outfile "$OUT_FILE" index.ts)
 else
   echo "==> Compiling single executable for current platform"
 fi
 
-bun "${BUILD_ARGS[@]}"
+OUTFILE="$OUT_FILE" TARGET="$TARGET" bun scripts/build.ts
 chmod +x "$OUT_FILE"
-echo "==> Built: ${OUT_FILE}"
 
 if [[ -z "$REMOTE_HOST" ]]; then
   echo ""
