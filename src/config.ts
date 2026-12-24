@@ -27,7 +27,7 @@ interface LegacyConfig extends Partial<Config> {
 export async function loadConfig(path = "./config.json"): Promise<Config> {
   const file = Bun.file(path);
   if (!(await file.exists())) {
-    throw new Error(`Config file not found: ${path}`);
+    return { rules: [], subscriptions: [] };
   }
 
   const raw = (await file.json()) as LegacyConfig;

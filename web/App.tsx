@@ -150,14 +150,20 @@ export function App() {
     void (async () => {
       try {
         const res = await fetch("/api/auth/status");
-        if (res.ok) {
-          const data = (await res.json()) as { required: boolean; authenticated: boolean };
-          setAuthRequired(data.required);
-          setAuthenticated(data.authenticated);
-          if (data.authenticated) {
-            await fetchAll();
-          }
+        if (!res.ok) {
+          throw new Error(`获取鉴权状态失败 (HTTP ${res.status})`);
         }
+        const data = (await res.json()) as { required: boolean; authenticated: boolean };
+        setAuthRequired(data.required);
+        setAuthenticated(data.authenticated);
+        if (data.authenticated) {
+          await fetchAll();
+        } else {
+          setLoading(false);
+        }
+      } catch (err) {
+        setError(err instanceof Error ? err.message : "获取鉴权状态失败");
+        setLoading(false);
       } finally {
         setAuthChecked(true);
       }
