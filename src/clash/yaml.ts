@@ -20,12 +20,42 @@ function matchProxyNames(proxyNames: string[], filters: string[]): string[] {
   return matched;
 }
 
+export interface ClashProxyGroup {
+  name: string;
+  type: string;
+  proxies: string[];
+  url?: string;
+  interval?: number;
+  tolerance?: number;
+}
+
+export function buildProxyGroups(
+  proxies: ClashProxy[],
+  groupSpecs: ProxyGroupSpec[],
+): ClashProxyGroup[] {
+  const proxyNames = proxies.map((p) => p.name);
+  return groupSpecs.map((spec) => {
+    const members = Array.from(
+      new Set([...spec.refs, ...matchProxyNames(proxyNames, spec.filters)]),
+    );
+    const group: ClashProxyGroup = {
+      name: spec.name,
+      type: spec.type,
+      proxies: members.length > 0 ? members : ["DIRECT"],
+    };
+    if (spec.url) group.url = spec.url;
+    if (spec.interval) group.interval = spec.interval;
+    if (spec.tolerance) group.tolerance = spec.tolerance;
+    return group;
+  });
+}
+
 export function buildClashYaml(
   proxies: ClashProxy[],
   groupSpecs: ProxyGroupSpec[],
   rules: string[],
 ): string {
-  const proxyNames = proxies.map((p) => p.name);
+  const groups = buildProxyGroups(proxies, groupSpecs);
   const lines: string[] = [
     "mixed-port: 7890",
     "allow-lan: true",
@@ -40,19 +70,8 @@ export function buildClashYaml(
   }
 
   lines.push("", "proxy-groups:");
-  for (const spec of groupSpecs) {
-    const members = Array.from(
-      new Set([...spec.refs, ...matchProxyNames(proxyNames, spec.filters)]),
-    );
-    const groupObj: Record<string, unknown> = {
-      name: spec.name,
-      type: spec.type,
-      proxies: members.length > 0 ? members : ["DIRECT"],
-    };
-    if (spec.url) groupObj.url = spec.url;
-    if (spec.interval) groupObj.interval = spec.interval;
-    if (spec.tolerance) groupObj.tolerance = spec.tolerance;
-    lines.push(`  - ${JSON.stringify(groupObj)}`);
+  for (const group of groups) {
+    lines.push(`  - ${JSON.stringify(group)}`);
   }
 
   lines.push("", "rules:");

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { Check, Clock, Copy, Pencil, Plus, RefreshCw, Trash2 } from "lucide-react";
+import { Check, Clock, Copy, ExternalLink, Pencil, Plus, RefreshCw, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Dialog, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -25,6 +25,7 @@ interface SubscriptionsResponse {
   subscriptions: Subscription[];
   filter: string;
   lastUpdatedAt: string | null;
+  allNodeNames: string[];
 }
 
 interface RulesResponse {
@@ -57,6 +58,7 @@ export function App() {
   const [error, setError] = useState<string | null>(null);
 
   const [filter, setFilter] = useState("");
+  const [allNodeNames, setAllNodeNames] = useState<string[]>([]);
   const [savingFilter, setSavingFilter] = useState(false);
 
   const [ruleUrl, setRuleUrl] = useState("");
@@ -80,6 +82,7 @@ export function App() {
     setSubscriptions(data.subscriptions);
     setFilter(data.filter);
     setLastUpdatedAt(data.lastUpdatedAt);
+    setAllNodeNames(data.allNodeNames);
   };
 
   const applyRulesResponse = (data: RulesResponse) => {
@@ -252,6 +255,25 @@ export function App() {
     }
   };
 
+  const filterPreview = (() => {
+    const pattern = filter.trim();
+    if (!pattern) {
+      return { matched: allNodeNames, excluded: [] as string[], invalid: false };
+    }
+    try {
+      const regex = new RegExp(pattern);
+      const matched: string[] = [];
+      const excluded: string[] = [];
+      for (const nodeName of allNodeNames) {
+        if (regex.test(nodeName)) matched.push(nodeName);
+        else excluded.push(nodeName);
+      }
+      return { matched, excluded, invalid: false };
+    } catch {
+      return { matched: [] as string[], excluded: allNodeNames, invalid: true };
+    }
+  })();
+
   return (
     <main className="mx-auto max-w-5xl space-y-6 p-6">
       <div className="flex flex-wrap items-center justify-between gap-4">
@@ -267,6 +289,14 @@ export function App() {
           <Button variant="outline" size="sm" onClick={handleCopy}>
             {copied ? <Check className="h-4 w-4" /> : <Copy className="h-4 w-4" />}
             {copied ? "已复制" : "复制订阅地址"}
+          </Button>
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() => window.open(subUrl, "_blank", "noopener,noreferrer")}
+          >
+            <ExternalLink className="h-4 w-4" />
+            预览订阅
           </Button>
           <Button
             variant="outline"
@@ -318,7 +348,26 @@ export function App() {
               <TableBody>
                 {subscriptions.map((sub, idx) => {
                   const isRefreshing = refreshingAll || refreshingIndex === idx;
-                  return (
+                  const filterPreview = (() => {
+    const pattern = filter.trim();
+    if (!pattern) {
+      return { matched: allNodeNames, excluded: [] as string[], invalid: false };
+    }
+    try {
+      const regex = new RegExp(pattern);
+      const matched: string[] = [];
+      const excluded: string[] = [];
+      for (const nodeName of allNodeNames) {
+        if (regex.test(nodeName)) matched.push(nodeName);
+        else excluded.push(nodeName);
+      }
+      return { matched, excluded, invalid: false };
+    } catch {
+      return { matched: [] as string[], excluded: allNodeNames, invalid: true };
+    }
+  })();
+
+  return (
                     <TableRow key={`${sub.name}-${idx}`}>
                       <TableCell className="font-medium">{sub.name}</TableCell>
                       <TableCell className="max-w-xs truncate font-mono text-xs text-muted-foreground">
@@ -383,20 +432,56 @@ export function App() {
         <CardHeader>
           <CardTitle>节点过滤</CardTitle>
           <CardDescription>
-            使用正则表达式筛选保留的节点（如 <code className="rounded bg-muted px-1 py-0.5 text-xs">日本|香港</code>），留空表示不过滤
+            输入正则表达式实时预览保留与过滤掉的节点（如{" "}
+            <code className="rounded bg-muted px-1 py-0.5 text-xs">日本|香港</code>
+            ），留空表示不过滤
           </CardDescription>
         </CardHeader>
-        <CardContent>
+        <CardContent className="space-y-4">
           <form onSubmit={handleSaveFilter} className="flex gap-2">
             <Input
               placeholder="输入正则表达式，留空表示不过滤"
               value={filter}
               onChange={(e) => setFilter(e.target.value)}
             />
-            <Button type="submit" disabled={savingFilter}>
+            <Button type="submit" disabled={savingFilter || filterPreview.invalid}>
               {savingFilter ? "保存中..." : "保存"}
             </Button>
           </form>
+
+          {filterPreview.invalid ? (
+            <p className="text-xs text-destructive">正则表达式语法错误</p>
+          ) : allNodeNames.length === 0 ? (
+            <p className="text-xs text-muted-foreground">暂无缓存节点，请先刷新订阅。</p>
+          ) : (
+            <div className="space-y-2">
+              <p className="text-xs text-muted-foreground">
+                保留 <span className="font-medium text-foreground">{filterPreview.matched.length}</span>{" "}
+                / 共 {allNodeNames.length} 个节点
+                {filterPreview.excluded.length > 0
+                  ? `（已过滤 ${filterPreview.excluded.length} 个）`
+                  : ""}
+              </p>
+              <div className="flex max-h-52 flex-wrap gap-1.5 overflow-auto rounded-md border p-3">
+                {filterPreview.matched.map((nodeName) => (
+                  <span
+                    key={`keep-${nodeName}`}
+                    className="rounded border border-emerald-500/30 bg-emerald-500/10 px-2 py-0.5 text-xs text-emerald-700 dark:text-emerald-400"
+                  >
+                    {nodeName}
+                  </span>
+                ))}
+                {filterPreview.excluded.map((nodeName) => (
+                  <span
+                    key={`drop-${nodeName}`}
+                    className="rounded bg-muted px-2 py-0.5 text-xs text-muted-foreground line-through opacity-55"
+                  >
+                    {nodeName}
+                  </span>
+                ))}
+              </div>
+            </div>
+          )}
         </CardContent>
       </Card>
 

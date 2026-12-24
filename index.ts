@@ -61,10 +61,22 @@ function buildListResponse(config: Config) {
     .map((s) => s.updatedAt)
     .filter((t): t is string => t !== null)
     .sort();
+  const seen = new Set<string>();
+  const allProxies = parseProxies(
+    config.subscriptions.map((sub) => ({
+      prefix: sub.name,
+      uris: (cache[sub.url]?.nodes ?? []).filter((u) => {
+        if (seen.has(u)) return false;
+        seen.add(u);
+        return true;
+      }),
+    })),
+  );
   return {
     subscriptions,
     filter: config.filter ?? "",
     lastUpdatedAt: updatedTimes.at(-1) ?? null,
+    allNodeNames: allProxies.map((p) => p.name),
   };
 }
 
@@ -94,6 +106,22 @@ function parseIndex(raw: string, length: number): number | null {
   return idx >= 0 && idx < length ? idx : null;
 }
 
+function buildProxiesFromLists(config: Config, lists: string[][]) {
+  const seen = new Set<string>();
+  const grouped = config.subscriptions.map((sub, idx) => ({
+    prefix: sub.name,
+    uris: (lists[idx] ?? []).filter((u) => {
+      if (seen.has(u)) return false;
+      seen.add(u);
+      return true;
+    }),
+  }));
+  const proxies = parseProxies(grouped);
+  if (!config.filter) return proxies;
+  const regex = new RegExp(config.filter);
+  return proxies.filter((p) => regex.test(p.name));
+}
+
 const server = Bun.serve({
   port,
   routes: {
@@ -118,16 +146,7 @@ const server = Bun.serve({
           }),
         );
 
-        const seen = new Set<string>();
-        const grouped = config.subscriptions.map((sub, idx) => {
-          const filtered = filterNodes([lists[idx] ?? []], config.filter).filter((u) => {
-            if (seen.has(u)) return false;
-            seen.add(u);
-            return true;
-          });
-          return { prefix: sub.name, uris: filtered };
-        });
-        const proxies = parseProxies(grouped);
+        const proxies = buildProxiesFromLists(config, lists);
         const rules = config.ruleUrl
           ? await getOrRefreshRules(config.ruleUrl, forceRefresh)
           : null;
