@@ -23,11 +23,24 @@ export async function fetchSubscription(
   }
 }
 
+function safeDecodeURIComponent(str: string): string {
+  try {
+    return decodeURIComponent(str);
+  } catch {
+    return str;
+  }
+}
+
 export async function aggregateSubscriptions(
   subs: Subscription[],
+  filter?: string,
   timeoutMs = 10000,
 ): Promise<string> {
   const lists = await Promise.all(subs.map((sub) => fetchSubscription(sub, timeoutMs)));
-  const nodes = Array.from(new Set(lists.flat()));
+  let nodes = Array.from(new Set(lists.flat()));
+  if (filter) {
+    const regex = new RegExp(filter);
+    nodes = nodes.filter((node) => regex.test(safeDecodeURIComponent(node)));
+  }
   return Buffer.from(nodes.join("\n"), "utf8").toString("base64");
 }

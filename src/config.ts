@@ -4,6 +4,7 @@ export interface Subscription {
 }
 
 export interface Config {
+  filter?: string;
   subscriptions: Subscription[];
 }
 
@@ -17,6 +18,9 @@ export async function loadConfig(path = "./config.json"): Promise<Config> {
   if (!Array.isArray(raw.subscriptions)) {
     throw new Error(`Invalid config: "subscriptions" must be an array`);
   }
+  if (raw.filter !== undefined && typeof raw.filter !== "string") {
+    throw new Error(`Invalid config: "filter" must be a string`);
+  }
 
   const subscriptions: Subscription[] = raw.subscriptions.map((item, idx) => {
     if (!item || typeof item.name !== "string" || typeof item.url !== "string") {
@@ -25,5 +29,8 @@ export async function loadConfig(path = "./config.json"): Promise<Config> {
     return { name: item.name.trim(), url: item.url.trim() };
   });
 
-  return { subscriptions };
+  return {
+    filter: raw.filter?.trim() || undefined,
+    subscriptions,
+  };
 }
