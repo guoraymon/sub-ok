@@ -278,8 +278,11 @@ async function getOrRefreshRule(
     task = fetchRules(rule.url)
       .then(async (fresh) => {
         fresh.expiresAt = Date.now() + ttlMs;
-        rulesCache[rule.url] = fresh;
-        await saveRulesCache(rulesCache);
+        const latestConfig = await loadConfig();
+        if (latestConfig.rules.some((r) => r.url === rule.url)) {
+          rulesCache[rule.url] = fresh;
+          await saveRulesCache(rulesCache);
+        }
         return fresh;
       })
       .finally(() => {
@@ -566,7 +569,10 @@ const server = Bun.serve({
       try {
         const sub = parseSubscriptionBody(await req.json());
         if (!sub) {
-          return Response.json({ error: "Invalid subscription payload" }, { status: 400 });
+          return Response.json(
+            { error: "订阅参数无效：请填写名称和合法的公网 HTTP(S) 订阅地址" },
+            { status: 400 },
+          );
         }
         const config = await loadConfig();
         config.subscriptions.push(sub);
@@ -607,7 +613,10 @@ const server = Bun.serve({
         if (req.method === "PUT") {
           const sub = parseSubscriptionBody(await req.json());
           if (!sub) {
-            return Response.json({ error: "Invalid subscription payload" }, { status: 400 });
+            return Response.json(
+              { error: "订阅参数无效：请填写名称和合法的公网 HTTP(S) 订阅地址" },
+              { status: 400 },
+            );
           }
           config.subscriptions[idx] = sub;
         } else {
@@ -675,7 +684,10 @@ const server = Bun.serve({
       try {
         const rule = parseRuleBody(await req.json());
         if (!rule) {
-          return Response.json({ error: "Invalid rule payload" }, { status: 400 });
+          return Response.json(
+            { error: "规则参数无效：请填写名称和合法的公网 HTTP(S) 规则地址" },
+            { status: 400 },
+          );
         }
         const config = await loadConfig();
         config.rules.push(rule);
@@ -759,7 +771,10 @@ const server = Bun.serve({
         if (req.method === "PUT") {
           const rule = parseRuleBody(await req.json());
           if (!rule) {
-            return Response.json({ error: "Invalid rule payload" }, { status: 400 });
+            return Response.json(
+              { error: "规则参数无效：请填写名称和合法的公网 HTTP(S) 规则地址" },
+              { status: 400 },
+            );
           }
           config.rules[idx] = rule;
           if (config.activeRuleUrl === prevUrl) {

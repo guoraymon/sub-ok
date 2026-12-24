@@ -438,8 +438,9 @@ export function App() {
         }),
       });
       if (res.status === 401) return;
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      applyResponse((await res.json()) as SubscriptionsResponse);
+      const data = (await res.json()) as SubscriptionsResponse & { error?: string };
+      if (!res.ok) throw new Error(data.error ?? `HTTP ${res.status}`);
+      applyResponse(data);
       setDialogOpen(false);
     } catch (err) {
       setError(err instanceof Error ? err.message : "保存失败");
