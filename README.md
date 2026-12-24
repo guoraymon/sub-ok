@@ -2,6 +2,10 @@
 
 轻量级代理订阅聚合与 Clash 配置生成服务，内置 Web 管理面板，基于 Bun + React 构建。
 
+![sub-ok 管理面板演示](docs/demo.jpg)
+
+<sub>注：以上为真实界面截图，经 AI 脱敏处理，部分小字可能存在轻微变形。</sub>
+
 ## 功能特性
 
 - 聚合多个上游订阅（支持纯文本 URI、标准 Base64 / URL-safe Base64）
