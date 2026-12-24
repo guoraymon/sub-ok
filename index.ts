@@ -1,5 +1,6 @@
 import { createHash, createHmac, timingSafeEqual } from "node:crypto";
 import { fetchSubscription } from "./src/aggregator";
+import { validateExternalUrl } from "./src/net";
 import { loadCache, saveCache, type CacheStore, type SubCacheItem } from "./src/cache";
 import { parseProxies } from "./src/clash/proxy";
 import {
@@ -271,7 +272,7 @@ function parseSubscriptionBody(body: unknown): Subscription | null {
   if (typeof name !== "string" || typeof url !== "string") return null;
   const trimmedName = name.trim();
   const trimmedUrl = url.trim();
-  if (!trimmedName || !trimmedUrl) return null;
+  if (!trimmedName || !trimmedUrl || !validateExternalUrl(trimmedUrl)) return null;
   const parsedTtl =
     cacheTtlMin === undefined || cacheTtlMin === "" || cacheTtlMin === null
       ? undefined
@@ -292,7 +293,7 @@ function parseRuleBody(body: unknown): RuleConfig | null {
   if (typeof name !== "string" || typeof url !== "string") return null;
   const trimmedName = name.trim();
   const trimmedUrl = url.trim();
-  if (!trimmedName || !trimmedUrl) return null;
+  if (!trimmedName || !trimmedUrl || !validateExternalUrl(trimmedUrl)) return null;
   const parsedTtl =
     cacheTtlHours === undefined || cacheTtlHours === "" || cacheTtlHours === null
       ? undefined

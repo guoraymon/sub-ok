@@ -1,3 +1,5 @@
+import { safeFetchText } from "../net";
+
 export interface ProxyGroupSpec {
   name: string;
   type: string;
@@ -125,14 +127,13 @@ async function fetchRuleset(entry: RulesetEntry, timeoutMs: number): Promise<str
 
   const url = entry.source.replace(/^clash-(classic|domain|ipcidr):/, "");
   try {
-    const res = await fetch(url, { signal: AbortSignal.timeout(timeoutMs) });
+    const res = await safeFetchText(url, { timeoutMs });
     if (!res.ok) {
       console.warn(`[sub-ok] failed to fetch ruleset ${url}: HTTP ${res.status}`);
       return [];
     }
-    const text = await res.text();
     const rules: string[] = [];
-    for (const line of text.split(/\r?\n/)) {
+    for (const line of res.text.split(/\r?\n/)) {
       const rule = attachGroupToRule(line, entry.group);
       if (rule) rules.push(rule);
     }
@@ -185,12 +186,11 @@ export async function saveRulesCache(
 }
 
 export async function fetchRules(ruleUrl: string, timeoutMs = 15000): Promise<RulesCache> {
-  const res = await fetch(ruleUrl, { signal: AbortSignal.timeout(timeoutMs) });
+  const res = await safeFetchText(ruleUrl, { timeoutMs });
   if (!res.ok) {
     throw new Error(`Failed to fetch rule config: HTTP ${res.status}`);
   }
-  const iniText = await res.text();
-  const { groups, rulesets } = parseAclIni(iniText);
+  const { groups, rulesets } = parseAclIni(res.text);
   const ruleLists = await Promise.all(rulesets.map((entry) => fetchRuleset(entry, timeoutMs)));
 
   const now = Date.now();

@@ -1,4 +1,5 @@
 import type { Subscription } from "./config";
+import { safeFetchText } from "./net";
 
 export interface FetchSubResult {
   nodes: string[];
@@ -10,15 +11,13 @@ export async function fetchSubscription(
   timeoutMs = 30000,
 ): Promise<FetchSubResult> {
   try {
-    const res = await fetch(sub.url, {
-      signal: AbortSignal.timeout(timeoutMs),
-    });
+    const res = await safeFetchText(sub.url, { timeoutMs });
     if (!res.ok) {
       const error = `HTTP ${res.status}`;
       console.warn(`[sub-ok] failed to fetch "${sub.name}": ${error}`);
       return { nodes: [], error };
     }
-    const decoded = Buffer.from((await res.text()).trim(), "base64").toString("utf8");
+    const decoded = Buffer.from(res.text.trim(), "base64").toString("utf8");
     const nodes = decoded
       .split(/\r?\n/)
       .map((line) => line.trim())
