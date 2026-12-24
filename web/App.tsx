@@ -1,5 +1,16 @@
 import { useCallback, useEffect, useState } from "react";
-import { Check, Clock, Copy, ExternalLink, Pencil, Plus, RefreshCw, Trash2 } from "lucide-react";
+import {
+  Check,
+  Clock,
+  Copy,
+  ExternalLink,
+  Lock,
+  LogOut,
+  Pencil,
+  Plus,
+  RefreshCw,
+  Trash2,
+} from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Dialog, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -27,6 +38,7 @@ interface SubscriptionsResponse {
   filter: string;
   lastUpdatedAt: string | null;
   allNodeNames: string[];
+  subToken: string;
 }
 
 interface RuleItem {
@@ -58,6 +70,14 @@ function formatTime(iso: string | null): string {
 }
 
 export function App() {
+  const [authChecked, setAuthChecked] = useState(false);
+  const [authRequired, setAuthRequired] = useState(false);
+  const [authenticated, setAuthenticated] = useState(false);
+  const [loginPassword, setLoginPassword] = useState("");
+  const [loginError, setLoginError] = useState<string | null>(null);
+  const [loggingIn, setLoggingIn] = useState(false);
+  const [subToken, setSubToken] = useState("");
+
   const [subscriptions, setSubscriptions] = useState<Subscription[]>([]);
   const [lastUpdatedAt, setLastUpdatedAt] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
@@ -90,13 +110,16 @@ export function App() {
   const [ruleTtlHours, setRuleTtlHours] = useState("24");
   const [savingRule, setSavingRule] = useState(false);
 
-  const subUrl = `${window.location.origin}/sub`;
+  const subUrl = subToken
+    ? `${window.location.origin}/sub?token=${encodeURIComponent(subToken)}`
+    : `${window.location.origin}/sub`;
 
   const applyResponse = (data: SubscriptionsResponse) => {
     setSubscriptions(data.subscriptions);
     setFilter(data.filter);
     setLastUpdatedAt(data.lastUpdatedAt);
     setAllNodeNames(data.allNodeNames);
+    setSubToken(data.subToken ?? "");
   };
 
   const applyRulesResponse = (data: RulesResponse) => {
@@ -124,8 +147,52 @@ export function App() {
   }, []);
 
   useEffect(() => {
-    void fetchAll();
+    void (async () => {
+      try {
+        const res = await fetch("/api/auth/status");
+        if (res.ok) {
+          const data = (await res.json()) as { required: boolean; authenticated: boolean };
+          setAuthRequired(data.required);
+          setAuthenticated(data.authenticated);
+          if (data.authenticated) {
+            await fetchAll();
+          }
+        }
+      } finally {
+        setAuthChecked(true);
+      }
+    })();
   }, [fetchAll]);
+
+  const handleLogin = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setLoggingIn(true);
+    setLoginError(null);
+    try {
+      const res = await fetch("/api/auth/login", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ password: loginPassword }),
+      });
+      if (!res.ok) {
+        const data = (await res.json()) as { error?: string };
+        throw new Error(data.error ?? "密码错误");
+      }
+      setAuthenticated(true);
+      setLoginPassword("");
+      setLoading(true);
+      await fetchAll();
+    } catch (err) {
+      setLoginError(err instanceof Error ? err.message : "登录失败");
+    } finally {
+      setLoggingIn(false);
+    }
+  };
+
+  const handleLogout = async () => {
+    await fetch("/api/auth/logout", { method: "POST" });
+    setAuthenticated(false);
+  };
 
   const handleCopy = async () => {
     await navigator.clipboard.writeText(subUrl);
@@ -369,6 +436,46 @@ export function App() {
     }
   })();
 
+  if (!authChecked) {
+    return (
+      <main className="flex min-h-screen items-center justify-center p-6">
+        <p className="text-sm text-muted-foreground">加载中...</p>
+      </main>
+    );
+  }
+
+  if (authRequired && !authenticated) {
+    return (
+      <main className="flex min-h-screen items-center justify-center p-6">
+        <Card className="w-full max-w-sm">
+          <CardHeader>
+            <CardTitle className="flex items-center gap-2">
+              <Lock className="h-4 w-4" />
+              sub-ok 访问验证
+            </CardTitle>
+            <CardDescription>请输入访问密码以进入管理面板</CardDescription>
+          </CardHeader>
+          <CardContent>
+            <form onSubmit={handleLogin} className="space-y-4">
+              <Input
+                type="password"
+                placeholder="输入访问密码"
+                value={loginPassword}
+                onChange={(e) => setLoginPassword(e.target.value)}
+                autoFocus
+                required
+              />
+              {loginError && <p className="text-xs text-destructive">{loginError}</p>}
+              <Button type="submit" className="w-full" disabled={loggingIn}>
+                {loggingIn ? "验证中..." : "登录"}
+              </Button>
+            </form>
+          </CardContent>
+        </Card>
+      </main>
+    );
+  }
+
   return (
     <main className="mx-auto max-w-5xl space-y-6 p-6">
       <div className="flex flex-wrap items-center justify-between gap-4">
@@ -406,6 +513,11 @@ export function App() {
             <Plus className="h-4 w-4" />
             新增订阅
           </Button>
+          {authRequired && (
+            <Button variant="ghost" size="icon" aria-label="退出登录" onClick={handleLogout}>
+              <LogOut className="h-4 w-4" />
+            </Button>
+          )}
         </div>
       </div>
 
@@ -443,7 +555,47 @@ export function App() {
               <TableBody>
                 {subscriptions.map((sub, idx) => {
                   const isRefreshing = refreshingAll || refreshingIndex === idx;
-                  return (
+                  if (!authChecked) {
+    return (
+      <main className="flex min-h-screen items-center justify-center p-6">
+        <p className="text-sm text-muted-foreground">加载中...</p>
+      </main>
+    );
+  }
+
+  if (authRequired && !authenticated) {
+    return (
+      <main className="flex min-h-screen items-center justify-center p-6">
+        <Card className="w-full max-w-sm">
+          <CardHeader>
+            <CardTitle className="flex items-center gap-2">
+              <Lock className="h-4 w-4" />
+              sub-ok 访问验证
+            </CardTitle>
+            <CardDescription>请输入访问密码以进入管理面板</CardDescription>
+          </CardHeader>
+          <CardContent>
+            <form onSubmit={handleLogin} className="space-y-4">
+              <Input
+                type="password"
+                placeholder="输入访问密码"
+                value={loginPassword}
+                onChange={(e) => setLoginPassword(e.target.value)}
+                autoFocus
+                required
+              />
+              {loginError && <p className="text-xs text-destructive">{loginError}</p>}
+              <Button type="submit" className="w-full" disabled={loggingIn}>
+                {loggingIn ? "验证中..." : "登录"}
+              </Button>
+            </form>
+          </CardContent>
+        </Card>
+      </main>
+    );
+  }
+
+  return (
                     <TableRow key={`${sub.name}-${idx}`}>
                       <TableCell className="font-medium">{sub.name}</TableCell>
                       <TableCell className="max-w-xs truncate font-mono text-xs text-muted-foreground">
@@ -599,7 +751,47 @@ export function App() {
                 {rules.map((rule, idx) => {
                   const isActive = rule.url === activeRuleUrl;
                   const isRefreshing = refreshingRuleIndex === idx;
-                  return (
+                  if (!authChecked) {
+    return (
+      <main className="flex min-h-screen items-center justify-center p-6">
+        <p className="text-sm text-muted-foreground">加载中...</p>
+      </main>
+    );
+  }
+
+  if (authRequired && !authenticated) {
+    return (
+      <main className="flex min-h-screen items-center justify-center p-6">
+        <Card className="w-full max-w-sm">
+          <CardHeader>
+            <CardTitle className="flex items-center gap-2">
+              <Lock className="h-4 w-4" />
+              sub-ok 访问验证
+            </CardTitle>
+            <CardDescription>请输入访问密码以进入管理面板</CardDescription>
+          </CardHeader>
+          <CardContent>
+            <form onSubmit={handleLogin} className="space-y-4">
+              <Input
+                type="password"
+                placeholder="输入访问密码"
+                value={loginPassword}
+                onChange={(e) => setLoginPassword(e.target.value)}
+                autoFocus
+                required
+              />
+              {loginError && <p className="text-xs text-destructive">{loginError}</p>}
+              <Button type="submit" className="w-full" disabled={loggingIn}>
+                {loggingIn ? "验证中..." : "登录"}
+              </Button>
+            </form>
+          </CardContent>
+        </Card>
+      </main>
+    );
+  }
+
+  return (
                     <TableRow key={`${rule.name}-${idx}`}>
                       <TableCell>
                         <input

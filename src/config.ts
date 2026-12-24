@@ -11,6 +11,7 @@ export interface RuleConfig {
 }
 
 export interface Config {
+  password?: string;
   filter?: string;
   activeRuleUrl?: string;
   rules: RuleConfig[];
@@ -95,6 +96,7 @@ export async function loadConfig(path = "./config.json"): Promise<Config> {
     : undefined;
 
   return {
+    password: raw.password?.trim() || undefined,
     filter: raw.filter?.trim() || undefined,
     activeRuleUrl,
     rules,
@@ -105,6 +107,7 @@ export async function loadConfig(path = "./config.json"): Promise<Config> {
 
 export async function saveConfig(config: Config, path = "./config.json"): Promise<void> {
   const payload: Config = {
+    ...(config.password ? { password: config.password } : {}),
     ...(config.filter ? { filter: config.filter } : {}),
     ...(config.activeRuleUrl ? { activeRuleUrl: config.activeRuleUrl } : {}),
     rules: config.rules,

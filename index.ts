@@ -21,6 +21,30 @@ import indexHtml from "./web/index.html";
 const port = Number(process.env.PORT ?? 3000);
 const DEFAULT_SUB_TTL_MIN = 10;
 const DEFAULT_RULE_TTL_HOURS = 24;
+const AUTH_COOKIE_NAME = "sub_ok_auth";
+
+function getPassword(config: Config): string | undefined {
+  return process.env.SUB_OK_PASSWORD?.trim() || config.password;
+}
+
+function getCookie(req: Request, name: string): string | null {
+  const header = req.headers.get("cookie");
+  if (!header) return null;
+  for (const part of header.split(";")) {
+    const [k, ...rest] = part.trim().split("=");
+    if (k === name) return decodeURIComponent(rest.join("="));
+  }
+  return null;
+}
+
+function isAuthorized(req: Request, url: URL, password: string | undefined, allowQueryToken = false): boolean {
+  if (!password) return true;
+  if (allowQueryToken && url.searchParams.get("token") === password) return true;
+  const auth = req.headers.get("authorization");
+  if (auth === `Bearer ${password}`) return true;
+  if (getCookie(req, AUTH_COOKIE_NAME) === password) return true;
+  return false;
+}
 
 const cache: CacheStore = await loadCache();
 const rulesCache: RulesCacheStore = await loadRulesCache();
@@ -146,6 +170,7 @@ function buildListResponse(config: Config) {
     filter: config.filter ?? "",
     lastUpdatedAt: updatedTimes.at(-1) ?? null,
     allNodeNames: allProxies.map((p) => p.name),
+    subToken: getPassword(config) ?? "",
   };
 }
 
@@ -238,10 +263,62 @@ const server = Bun.serve({
   async fetch(req) {
     const url = new URL(req.url);
 
+    if (url.pathname === "/api/auth/status" && req.method === "GET") {
+      try {
+        const config = await loadConfig();
+        const password = getPassword(config);
+        return Response.json({
+          required: Boolean(password),
+          authenticated: isAuthorized(req, url, password),
+        });
+      } catch (err) {
+        console.error("[sub-ok] failed to check auth status:", err);
+        return Response.json({ error: "Failed to load config" }, { status: 500 });
+      }
+    }
+
+    if (url.pathname === "/api/auth/login" && req.method === "POST") {
+      try {
+        const config = await loadConfig();
+        const password = getPassword(config);
+        if (!password) {
+          return Response.json({ ok: true });
+        }
+        const body = (await req.json()) as Record<string, unknown>;
+        if (typeof body?.password !== "string" || body.password !== password) {
+          return Response.json({ error: "密码错误" }, { status: 401 });
+        }
+        return Response.json(
+          { ok: true },
+          {
+            headers: {
+              "set-cookie": `${AUTH_COOKIE_NAME}=${encodeURIComponent(password)}; HttpOnly; Path=/; SameSite=Lax; Max-Age=2592000`,
+            },
+          },
+        );
+      } catch {
+        return Response.json({ error: "Invalid request" }, { status: 400 });
+      }
+    }
+
+    if (url.pathname === "/api/auth/logout" && req.method === "POST") {
+      return Response.json(
+        { ok: true },
+        {
+          headers: {
+            "set-cookie": `${AUTH_COOKIE_NAME}=; HttpOnly; Path=/; SameSite=Lax; Max-Age=0`,
+          },
+        },
+      );
+    }
+
     if (req.method === "GET" && url.pathname === "/sub") {
       try {
         const forceRefresh = url.searchParams.get("refresh") === "1";
         const config = await loadConfig();
+        if (!isAuthorized(req, url, getPassword(config), true)) {
+          return new Response("Unauthorized", { status: 401 });
+        }
         const lists = await Promise.all(
           config.subscriptions.map(async (sub) => {
             const subTtlMs = getSubTtlMs(sub);
@@ -265,6 +342,18 @@ const server = Bun.serve({
       } catch (err) {
         console.error("[sub-ok] failed to build subscription:", err);
         return new Response("Internal Server Error", { status: 500 });
+      }
+    }
+
+    if (url.pathname.startsWith("/api/")) {
+      try {
+        const config = await loadConfig();
+        if (!isAuthorized(req, url, getPassword(config))) {
+          return Response.json({ error: "Unauthorized" }, { status: 401 });
+        }
+      } catch (err) {
+        console.error("[sub-ok] failed to verify auth:", err);
+        return Response.json({ error: "Failed to load config" }, { status: 500 });
       }
     }
 
