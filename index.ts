@@ -2,7 +2,7 @@ import { createHash, createHmac, timingSafeEqual } from "node:crypto";
 import { fetchSubscription } from "./src/aggregator";
 import { validateExternalUrl } from "./src/net";
 import { loadCache, saveCache, type CacheStore, type SubCacheItem } from "./src/cache";
-import { parseProxies } from "./src/clash/proxy";
+import { parseProxies, parseProxyUri } from "./src/clash/proxy";
 import {
   fetchRules,
   loadRulesCache,
@@ -216,11 +216,12 @@ function pruneRulesCache(rules: RuleConfig[]): void {
 function buildListResponse(config: Config) {
   const subscriptions = config.subscriptions.map((sub) => {
     const cached = cache[sub.url];
+    const validCount = (cached?.nodes ?? []).filter((u) => parseProxyUri(u) !== null).length;
     return {
       ...sub,
       cacheTtlMin: sub.cacheTtlMin ?? DEFAULT_SUB_TTL_MIN,
       updatedAt: cached?.updatedAt ?? null,
-      nodeCount: cached?.nodes.length ?? 0,
+      nodeCount: validCount,
       error: cached?.error ?? null,
     };
   });

@@ -137,7 +137,7 @@ async function readTextWithLimit(res: Response, maxBytes: number): Promise<strin
 
 export async function safeFetchText(
   rawUrl: string,
-  options: { timeoutMs?: number; maxBytes?: number } = {},
+  options: { timeoutMs?: number; maxBytes?: number; headers?: Record<string, string> } = {},
 ): Promise<{ status: number; ok: boolean; text: string }> {
   const timeoutMs = options.timeoutMs ?? 30000;
   const maxBytes = options.maxBytes ?? DEFAULT_MAX_BYTES;
@@ -149,6 +149,7 @@ export async function safeFetchText(
     const res = await fetch(parsed.toString(), {
       signal,
       redirect: "manual",
+      ...(options.headers ? { headers: options.headers } : {}),
     });
 
     if (res.status >= 300 && res.status < 400) {
