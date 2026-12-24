@@ -26,6 +26,8 @@ const DEFAULT_RULE_TTL_HOURS = 24;
 const AUTH_COOKIE_NAME = "sub_ok_auth";
 const LOGIN_MAX_ATTEMPTS = 5;
 const LOGIN_WINDOW_MS = 15 * 60 * 1000;
+const MAX_LOGIN_ATTEMPT_ENTRIES = 1000;
+const TRUST_PROXY = process.env.TRUST_PROXY === "1" || process.env.TRUST_PROXY?.toLowerCase() === "true";
 const loginAttempts = new Map<string, { count: number; resetAt: number }>();
 
 function getPassword(config: Config): string | undefined {
@@ -69,9 +71,24 @@ function buildAuthCookie(value: string, maxAge: number, secure: boolean): string
 }
 
 function getClientIp(req: Request, server?: { requestIP: (req: Request) => { address: string } | null }): string {
-  const forwarded = req.headers.get("x-forwarded-for")?.split(",")[0]?.trim();
-  if (forwarded) return forwarded;
+  if (TRUST_PROXY) {
+    const forwarded = req.headers.get("x-forwarded-for")?.split(",")[0]?.trim();
+    if (forwarded) return forwarded;
+  }
   return server?.requestIP(req)?.address ?? "unknown";
+}
+
+function pruneLoginAttempts(now: number): void {
+  for (const [ip, entry] of loginAttempts) {
+    if (now >= entry.resetAt) {
+      loginAttempts.delete(ip);
+    }
+  }
+  while (loginAttempts.size >= MAX_LOGIN_ATTEMPT_ENTRIES) {
+    const oldestKey = loginAttempts.keys().next().value;
+    if (!oldestKey) break;
+    loginAttempts.delete(oldestKey);
+  }
 }
 
 function checkLoginRateLimit(ip: string): { allowed: boolean; retryAfterSec?: number } {
@@ -89,6 +106,7 @@ function checkLoginRateLimit(ip: string): { allowed: boolean; retryAfterSec?: nu
 
 function recordLoginFailure(ip: string): void {
   const now = Date.now();
+  pruneLoginAttempts(now);
   const entry = loginAttempts.get(ip);
   if (!entry || now >= entry.resetAt) {
     loginAttempts.set(ip, { count: 1, resetAt: now + LOGIN_WINDOW_MS });

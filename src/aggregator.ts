@@ -7,7 +7,7 @@ export interface FetchSubResult {
   error?: string;
 }
 
-const SUB_USER_AGENT = "clash-verge/v2.0.0";
+const SUB_USER_AGENT = "v2rayN/6.45";
 
 function extractProxyUris(text: string): string[] {
   return text
