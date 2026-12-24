@@ -115,6 +115,68 @@ function attachGroupToRule(ruleLine: string, group: string): string | null {
   return [...parts, group].join(",");
 }
 
+type RulesetKind = "classic" | "domain" | "ipcidr";
+
+function stripYamlListItem(line: string): string {
+  let s = line.trim();
+  if (s.startsWith("- ")) {
+    s = s.slice(2).trim();
+  }
+  if ((s.startsWith("'") && s.endsWith("'")) || (s.startsWith('"') && s.endsWith('"'))) {
+    s = s.slice(1, -1).trim();
+  }
+  return s;
+}
+
+export function parseRulesetLine(
+  rawLine: string,
+  group: string,
+  kind: RulesetKind = "classic",
+): string | null {
+  const trimmed = rawLine.trim();
+  if (
+    !trimmed ||
+    trimmed === "payload:" ||
+    trimmed.startsWith("#") ||
+    trimmed.startsWith(";") ||
+    trimmed.startsWith("//")
+  ) {
+    return null;
+  }
+
+  const cleaned = stripYamlListItem(trimmed);
+  if (!cleaned) return null;
+
+  if (kind === "domain") {
+    if (cleaned.includes(",")) {
+      return attachGroupToRule(cleaned, group);
+    }
+    if (cleaned.startsWith("+.")) {
+      const domain = cleaned.slice(2).trim();
+      return domain ? `DOMAIN-SUFFIX,${domain},${group}` : null;
+    }
+    if (cleaned.startsWith("*.")) {
+      const domain = cleaned.slice(2).trim();
+      return domain ? `DOMAIN-SUFFIX,${domain},${group}` : null;
+    }
+    if (cleaned.startsWith(".")) {
+      const domain = cleaned.slice(1).trim();
+      return domain ? `DOMAIN-SUFFIX,${domain},${group}` : null;
+    }
+    return `DOMAIN,${cleaned},${group}`;
+  }
+
+  if (kind === "ipcidr") {
+    if (cleaned.includes(",")) {
+      return attachGroupToRule(cleaned, group);
+    }
+    const ruleType = cleaned.includes(":") ? "IP-CIDR6" : "IP-CIDR";
+    return `${ruleType},${cleaned},${group},no-resolve`;
+  }
+
+  return attachGroupToRule(cleaned, group);
+}
+
 async function fetchRuleset(entry: RulesetEntry, timeoutMs: number): Promise<string[]> {
   if (entry.source.startsWith("[]")) {
     const inline = entry.source.slice(2).trim();
@@ -125,23 +187,20 @@ async function fetchRuleset(entry: RulesetEntry, timeoutMs: number): Promise<str
     return rule ? [rule] : [];
   }
 
-  const url = entry.source.replace(/^clash-(classic|domain|ipcidr):/, "");
-  try {
-    const res = await safeFetchText(url, { timeoutMs });
-    if (!res.ok) {
-      console.warn(`[sub-ok] failed to fetch ruleset ${url}: HTTP ${res.status}`);
-      return [];
-    }
-    const rules: string[] = [];
-    for (const line of res.text.split(/\r?\n/)) {
-      const rule = attachGroupToRule(line, entry.group);
-      if (rule) rules.push(rule);
-    }
-    return rules;
-  } catch (err) {
-    console.warn(`[sub-ok] error fetching ruleset ${url}:`, err);
-    return [];
+  const prefixMatch = entry.source.match(/^clash-(classic|domain|ipcidr):/);
+  const kind: RulesetKind = (prefixMatch?.[1] as RulesetKind | undefined) ?? "classic";
+  const url = prefixMatch ? entry.source.slice(prefixMatch[0].length) : entry.source;
+
+  const res = await safeFetchText(url, { timeoutMs });
+  if (!res.ok) {
+    throw new Error(`HTTP ${res.status} for ${url}`);
   }
+  const rules: string[] = [];
+  for (const line of res.text.split(/\r?\n/)) {
+    const rule = parseRulesetLine(line, entry.group, kind);
+    if (rule) rules.push(rule);
+  }
+  return rules;
 }
 
 function isValidRulesCache(val: unknown): val is RulesCache {
