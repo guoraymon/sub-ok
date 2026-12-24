@@ -68,6 +68,11 @@ describe("proxy URI parsing", () => {
     );
     expect(p80?.port).toBe(80);
 
+    const p80Slash = parseProxyUri(
+      `ss://${Buffer.from("aes-256-gcm:secret").toString("base64")}@1.2.3.4:80/?plugin=obfs#SS80Slash`,
+    );
+    expect(p80Slash?.port).toBe(80);
+
     const encodedCreds = parseProxyUri("ss://aes-256-gcm%3Asecret@1.2.3.4:8388#SS2022");
     expect(encodedCreds?.cipher).toBe("aes-256-gcm");
     expect(encodedCreds?.password).toBe("secret");

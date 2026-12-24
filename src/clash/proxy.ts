@@ -157,7 +157,8 @@ function parseHostPort(hostPort: string): { server: string; port: number } | nul
   try {
     const u = new URL(`http://${hostPort}`);
     const server = stripBrackets(u.hostname);
-    const port = u.port ? Number(u.port) : hostPort.endsWith(":80") ? 80 : 0;
+    const cleanHostPort = hostPort.replace(/\/.*$/, "");
+    const port = u.port ? Number(u.port) : cleanHostPort.endsWith(":80") ? 80 : 0;
     if (!server || !port) return null;
     return { server, port };
   } catch {
