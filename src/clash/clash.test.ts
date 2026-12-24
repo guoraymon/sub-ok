@@ -61,6 +61,18 @@ describe("proxy URI parsing", () => {
     const encoded = Buffer.from("vless://u@1.1.1.1:443#A").toString("base64url");
     expect(decodeBase64Flexible(encoded)).toBe("vless://u@1.1.1.1:443#A");
   });
+
+  test("parses SS port 80 and percent-encoded credentials", () => {
+    const p80 = parseProxyUri(
+      `ss://${Buffer.from("aes-256-gcm:secret").toString("base64")}@1.2.3.4:80#SS80`,
+    );
+    expect(p80?.port).toBe(80);
+
+    const encodedCreds = parseProxyUri("ss://aes-256-gcm%3Asecret@1.2.3.4:8388#SS2022");
+    expect(encodedCreds?.cipher).toBe("aes-256-gcm");
+    expect(encodedCreds?.password).toBe("secret");
+    expect(encodedCreds?.port).toBe(8388);
+  });
 });
 
 describe("ACL4SSR rules parsing", () => {
@@ -89,6 +101,12 @@ describe("ACL4SSR rules parsing", () => {
     );
     expect(parseRulesetLine("2001:db8::/32", "Proxy", "ipcidr")).toBe(
       "IP-CIDR6,2001:db8::/32,Proxy,no-resolve",
+    );
+    expect(parseRulesetLine("  - '+.google.com' # Google", "Proxy", "domain")).toBe(
+      "DOMAIN-SUFFIX,google.com,Proxy",
+    );
+    expect(parseRulesetLine("  - 1.1.1.0/24 # CF", "Proxy", "ipcidr")).toBe(
+      "IP-CIDR,1.1.1.0/24,Proxy,no-resolve",
     );
   });
 });

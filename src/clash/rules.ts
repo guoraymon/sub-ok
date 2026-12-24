@@ -123,8 +123,16 @@ function stripYamlListItem(line: string): string {
   if (s.startsWith("- ")) {
     s = s.slice(2).trim();
   }
-  if ((s.startsWith("'") && s.endsWith("'")) || (s.startsWith('"') && s.endsWith('"'))) {
-    s = s.slice(1, -1).trim();
+  if (s.startsWith("'")) {
+    const endQuote = s.indexOf("'", 1);
+    if (endQuote > 0) return s.slice(1, endQuote).trim();
+  } else if (s.startsWith('"')) {
+    const endQuote = s.indexOf('"', 1);
+    if (endQuote > 0) return s.slice(1, endQuote).trim();
+  }
+  const commentIdx = s.indexOf("#");
+  if (commentIdx >= 0) {
+    s = s.slice(0, commentIdx).trim();
   }
   return s;
 }
@@ -245,13 +253,39 @@ export async function saveRulesCache(
   await atomicWriteFile(path, JSON.stringify(store));
 }
 
+const RULESET_FETCH_CONCURRENCY = 6;
+
+async function mapWithConcurrency<T, R>(
+  items: T[],
+  limit: number,
+  fn: (item: T) => Promise<R>,
+): Promise<R[]> {
+  const results = new Array<R>(items.length);
+  let nextIdx = 0;
+
+  async function worker(): Promise<void> {
+    while (nextIdx < items.length) {
+      const idx = nextIdx++;
+      results[idx] = await fn(items[idx]!);
+    }
+  }
+
+  const workers = Array.from({ length: Math.min(limit, items.length) }, () => worker());
+  await Promise.all(workers);
+  return results;
+}
+
 export async function fetchRules(ruleUrl: string, timeoutMs = 15000): Promise<RulesCache> {
   const res = await safeFetchText(ruleUrl, { timeoutMs });
   if (!res.ok) {
     throw new Error(`Failed to fetch rule config: HTTP ${res.status}`);
   }
   const { groups, rulesets } = parseAclIni(res.text);
-  const ruleLists = await Promise.all(rulesets.map((entry) => fetchRuleset(entry, timeoutMs)));
+  const ruleLists = await mapWithConcurrency(
+    rulesets,
+    RULESET_FETCH_CONCURRENCY,
+    (entry) => fetchRuleset(entry, timeoutMs),
+  );
 
   const now = Date.now();
   return {

@@ -153,6 +153,18 @@ export function parseVlessUri(uri: string): ClashProxy | null {
   return proxy;
 }
 
+function parseHostPort(hostPort: string): { server: string; port: number } | null {
+  try {
+    const u = new URL(`http://${hostPort}`);
+    const server = stripBrackets(u.hostname);
+    const port = u.port ? Number(u.port) : hostPort.endsWith(":80") ? 80 : 0;
+    if (!server || !port) return null;
+    return { server, port };
+  } catch {
+    return null;
+  }
+}
+
 export function parseSsUri(uri: string): ClashProxy | null {
   if (!uri.startsWith("ss://")) return null;
 
@@ -171,20 +183,18 @@ export function parseSsUri(uri: string): ClashProxy | null {
   if (atIdx >= 0) {
     const userInfoRaw = core.slice(0, atIdx);
     const hostPort = core.slice(atIdx + 1);
-    const decodedUser = userInfoRaw.includes(":")
-      ? safeDecode(userInfoRaw)
-      : decodeBase64Flexible(safeDecode(userInfoRaw));
+    const urlDecodedUser = safeDecode(userInfoRaw);
+    const decodedUser = urlDecodedUser.includes(":")
+      ? urlDecodedUser
+      : decodeBase64Flexible(urlDecodedUser);
     const colonIdx = decodedUser.indexOf(":");
     if (colonIdx <= 0) return null;
     cipher = decodedUser.slice(0, colonIdx);
     password = decodedUser.slice(colonIdx + 1);
-    try {
-      const u = new URL(`http://${hostPort}`);
-      server = stripBrackets(u.hostname);
-      port = Number(u.port);
-    } catch {
-      return null;
-    }
+    const hp = parseHostPort(hostPort);
+    if (!hp) return null;
+    server = hp.server;
+    port = hp.port;
   } else {
     const decoded = decodeBase64Flexible(core);
     const lastAt = decoded.lastIndexOf("@");
@@ -195,13 +205,10 @@ export function parseSsUri(uri: string): ClashProxy | null {
     if (colonIdx <= 0) return null;
     cipher = creds.slice(0, colonIdx);
     password = creds.slice(colonIdx + 1);
-    try {
-      const u = new URL(`http://${hostPort}`);
-      server = stripBrackets(u.hostname);
-      port = Number(u.port);
-    } catch {
-      return null;
-    }
+    const hp = parseHostPort(hostPort);
+    if (!hp) return null;
+    server = hp.server;
+    port = hp.port;
   }
 
   if (!cipher || !password || !server || !port) return null;
