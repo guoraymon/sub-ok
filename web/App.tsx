@@ -1,0 +1,287 @@
+import { useCallback, useEffect, useState } from "react";
+import { Check, Clock, Copy, Pencil, Plus, RefreshCw, Trash2 } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { Dialog, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { Input } from "@/components/ui/input";
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from "@/components/ui/table";
+
+interface Subscription {
+  name: string;
+  url: string;
+}
+
+interface SubscriptionsResponse {
+  subscriptions: Subscription[];
+  filter: string;
+  lastUpdatedAt: string | null;
+}
+
+function formatTime(iso: string | null): string {
+  if (!iso) return "尚未更新";
+  return new Date(iso).toLocaleString("zh-CN", {
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+    second: "2-digit",
+    hour12: false,
+  });
+}
+
+export function App() {
+  const [subscriptions, setSubscriptions] = useState<Subscription[]>([]);
+  const [lastUpdatedAt, setLastUpdatedAt] = useState<string | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
+  const [copied, setCopied] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const [dialogOpen, setDialogOpen] = useState(false);
+  const [editingIndex, setEditingIndex] = useState<number | null>(null);
+  const [name, setName] = useState("");
+  const [url, setUrl] = useState("");
+  const [saving, setSaving] = useState(false);
+
+  const subUrl = `${window.location.origin}/sub`;
+
+  const fetchList = useCallback(async () => {
+    try {
+      setError(null);
+      const res = await fetch("/api/subscriptions");
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const data = (await res.json()) as SubscriptionsResponse;
+      setSubscriptions(data.subscriptions);
+      setLastUpdatedAt(data.lastUpdatedAt);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "加载订阅失败");
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    void fetchList();
+  }, [fetchList]);
+
+  const handleCopy = async () => {
+    await navigator.clipboard.writeText(subUrl);
+    setCopied(true);
+    setTimeout(() => setCopied(false), 1500);
+  };
+
+  const handleRefresh = async () => {
+    setRefreshing(true);
+    setError(null);
+    try {
+      const res = await fetch("/api/refresh", { method: "POST" });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const data = (await res.json()) as { lastUpdatedAt: string };
+      setLastUpdatedAt(data.lastUpdatedAt);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "刷新订阅失败");
+    } finally {
+      setRefreshing(false);
+    }
+  };
+
+  const openAddDialog = () => {
+    setEditingIndex(null);
+    setName("");
+    setUrl("");
+    setDialogOpen(true);
+  };
+
+  const openEditDialog = (idx: number, sub: Subscription) => {
+    setEditingIndex(idx);
+    setName(sub.name);
+    setUrl(sub.url);
+    setDialogOpen(true);
+  };
+
+  const handleSave = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!name.trim() || !url.trim()) return;
+
+    setSaving(true);
+    setError(null);
+    try {
+      const endpoint =
+        editingIndex === null ? "/api/subscriptions" : `/api/subscriptions/${editingIndex}`;
+      const method = editingIndex === null ? "POST" : "PUT";
+      const res = await fetch(endpoint, {
+        method,
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ name: name.trim(), url: url.trim() }),
+      });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const data = (await res.json()) as SubscriptionsResponse;
+      setSubscriptions(data.subscriptions);
+      setLastUpdatedAt(data.lastUpdatedAt);
+      setDialogOpen(false);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "保存失败");
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleDelete = async (idx: number, sub: Subscription) => {
+    if (!window.confirm(`确定删除订阅「${sub.name}」吗？`)) return;
+
+    setError(null);
+    try {
+      const res = await fetch(`/api/subscriptions/${idx}`, { method: "DELETE" });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const data = (await res.json()) as SubscriptionsResponse;
+      setSubscriptions(data.subscriptions);
+      setLastUpdatedAt(data.lastUpdatedAt);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "删除失败");
+    }
+  };
+
+  return (
+    <main className="mx-auto max-w-4xl space-y-6 p-6">
+      <div className="flex flex-wrap items-center justify-between gap-4">
+        <div>
+          <h1 className="text-2xl font-semibold tracking-tight">sub-ok 管理面板</h1>
+          <p className="mt-1 flex items-center gap-1.5 text-sm text-muted-foreground">
+            <Clock className="h-3.5 w-3.5" />
+            最近更新：{formatTime(lastUpdatedAt)}
+          </p>
+        </div>
+
+        <div className="flex items-center gap-2">
+          <Button variant="outline" size="sm" onClick={handleCopy}>
+            {copied ? <Check className="h-4 w-4" /> : <Copy className="h-4 w-4" />}
+            {copied ? "已复制" : "复制订阅地址"}
+          </Button>
+          <Button variant="outline" size="sm" onClick={handleRefresh} disabled={refreshing}>
+            <RefreshCw className={`h-4 w-4 ${refreshing ? "animate-spin" : ""}`} />
+            {refreshing ? "刷新中..." : "立即刷新"}
+          </Button>
+          <Button size="sm" onClick={openAddDialog}>
+            <Plus className="h-4 w-4" />
+            新增订阅
+          </Button>
+        </div>
+      </div>
+
+      {error && (
+        <div className="rounded-md border border-destructive/40 bg-destructive/10 px-4 py-3 text-sm text-destructive">
+          {error}
+        </div>
+      )}
+
+      <Card>
+        <CardHeader>
+          <CardTitle>订阅列表</CardTitle>
+          <CardDescription>
+            聚合订阅地址：<code className="rounded bg-muted px-1.5 py-0.5 text-xs">{subUrl}</code>
+          </CardDescription>
+        </CardHeader>
+        <CardContent>
+          {loading ? (
+            <p className="py-8 text-center text-sm text-muted-foreground">加载中...</p>
+          ) : subscriptions.length === 0 ? (
+            <p className="py-8 text-center text-sm text-muted-foreground">
+              暂无订阅，点击右上角「新增订阅」添加。
+            </p>
+          ) : (
+            <Table>
+              <TableHeader>
+                <TableRow>
+                  <TableHead className="w-40">名称</TableHead>
+                  <TableHead>订阅地址</TableHead>
+                  <TableHead className="w-28 text-right">操作</TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {subscriptions.map((sub, idx) => (
+                  <TableRow key={`${sub.name}-${idx}`}>
+                    <TableCell className="font-medium">{sub.name}</TableCell>
+                    <TableCell className="max-w-md truncate font-mono text-xs text-muted-foreground">
+                      {sub.url}
+                    </TableCell>
+                    <TableCell className="text-right">
+                      <div className="inline-flex items-center gap-1">
+                        <Button
+                          variant="ghost"
+                          size="icon"
+                          aria-label="编辑"
+                          onClick={() => openEditDialog(idx, sub)}
+                        >
+                          <Pencil className="h-4 w-4" />
+                        </Button>
+                        <Button
+                          variant="ghost"
+                          size="icon"
+                          aria-label="删除"
+                          onClick={() => handleDelete(idx, sub)}
+                        >
+                          <Trash2 className="h-4 w-4 text-destructive" />
+                        </Button>
+                      </div>
+                    </TableCell>
+                  </TableRow>
+                ))}
+              </TableBody>
+            </Table>
+          )}
+        </CardContent>
+      </Card>
+
+      <Dialog open={dialogOpen} onOpenChange={setDialogOpen}>
+        <form onSubmit={handleSave}>
+          <DialogHeader>
+            <DialogTitle>{editingIndex === null ? "新增订阅" : "编辑订阅"}</DialogTitle>
+          </DialogHeader>
+          <div className="space-y-4">
+            <div className="space-y-1.5">
+              <label className="text-sm font-medium" htmlFor="sub-name">
+                名称
+              </label>
+              <Input
+                id="sub-name"
+                placeholder="例如：吹雪云"
+                value={name}
+                onChange={(e) => setName(e.target.value)}
+                required
+              />
+            </div>
+            <div className="space-y-1.5">
+              <label className="text-sm font-medium" htmlFor="sub-url">
+                订阅地址
+              </label>
+              <Input
+                id="sub-url"
+                type="url"
+                placeholder="https://..."
+                value={url}
+                onChange={(e) => setUrl(e.target.value)}
+                required
+              />
+            </div>
+          </div>
+          <DialogFooter>
+            <Button type="button" variant="outline" onClick={() => setDialogOpen(false)}>
+              取消
+            </Button>
+            <Button type="submit" disabled={saving}>
+              {saving ? "保存中..." : "保存"}
+            </Button>
+          </DialogFooter>
+        </form>
+      </Dialog>
+    </main>
+  );
+}
