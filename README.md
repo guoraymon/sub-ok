@@ -41,11 +41,11 @@ bun run build
 # 或通过部署脚本（自动执行 typecheck + test + 编译）
 ./scripts/deploy.sh
 
-# 交叉编译并部署到远程 Linux 服务器（默认 target=bun-linux-x64）
-./scripts/deploy.sh user@your-server /opt/sub-ok
+# 交叉编译并部署到远程 Linux 服务器（默认 /opt/sub-ok + 自动安装/重启 systemd 服务）
+./scripts/deploy.sh ubuntu@your-server
 
-# 指定架构并自动重启 systemd 服务（非 root 账号需配置免密 sudo systemctl）
-TARGET=bun-linux-arm64 SERVICE_NAME=sub-ok ./scripts/deploy.sh user@your-server /opt/sub-ok
+# 指定架构或自定义目录/服务名（设置 SKIP_SYSTEMD=1 可跳过 systemd）
+TARGET=bun-linux-arm64 SERVICE_NAME=sub-ok ./scripts/deploy.sh ubuntu@your-server /opt/sub-ok
 ```
 
 > 注意：服务默认在当前工作目录下读写 `config.json`、`.cache.json` 和 `.rules-cache.json`，使用 systemd 托管时请确保在 Unit 文件中设置 `WorkingDirectory=/opt/sub-ok`。
