@@ -1,3 +1,4 @@
+import { createHash, createHmac, timingSafeEqual } from "node:crypto";
 import { fetchSubscription } from "./src/aggregator";
 import { loadCache, saveCache, type CacheStore, type SubCacheItem } from "./src/cache";
 import { parseProxies } from "./src/clash/proxy";
@@ -22,9 +23,77 @@ const port = Number(process.env.PORT ?? 3000);
 const DEFAULT_SUB_TTL_MIN = 10;
 const DEFAULT_RULE_TTL_HOURS = 24;
 const AUTH_COOKIE_NAME = "sub_ok_auth";
+const LOGIN_MAX_ATTEMPTS = 5;
+const LOGIN_WINDOW_MS = 15 * 60 * 1000;
+const loginAttempts = new Map<string, { count: number; resetAt: number }>();
 
 function getPassword(config: Config): string | undefined {
   return process.env.SUB_OK_PASSWORD?.trim() || config.password;
+}
+
+function deriveToken(password: string, purpose: string): string {
+  return createHmac("sha256", password).update(purpose).digest("hex");
+}
+
+function deriveSubToken(password: string): string {
+  return deriveToken(password, "sub-ok:sub-token:v1");
+}
+
+function deriveSessionToken(password: string): string {
+  return deriveToken(password, "sub-ok:session:v1");
+}
+
+function safeEqual(a: string, b: string): boolean {
+  const hashA = createHash("sha256").update(a).digest();
+  const hashB = createHash("sha256").update(b).digest();
+  return timingSafeEqual(hashA, hashB);
+}
+
+function isHttpsRequest(req: Request, url: URL): boolean {
+  if (url.protocol === "https:") return true;
+  const forwardedProto = req.headers.get("x-forwarded-proto")?.split(",")[0]?.trim().toLowerCase();
+  return forwardedProto === "https";
+}
+
+function buildAuthCookie(value: string, maxAge: number, secure: boolean): string {
+  const parts = [
+    `${AUTH_COOKIE_NAME}=${encodeURIComponent(value)}`,
+    "HttpOnly",
+    "Path=/",
+    "SameSite=Lax",
+    `Max-Age=${maxAge}`,
+  ];
+  if (secure) parts.push("Secure");
+  return parts.join("; ");
+}
+
+function getClientIp(req: Request, server?: { requestIP: (req: Request) => { address: string } | null }): string {
+  const forwarded = req.headers.get("x-forwarded-for")?.split(",")[0]?.trim();
+  if (forwarded) return forwarded;
+  return server?.requestIP(req)?.address ?? "unknown";
+}
+
+function checkLoginRateLimit(ip: string): { allowed: boolean; retryAfterSec?: number } {
+  const now = Date.now();
+  const entry = loginAttempts.get(ip);
+  if (!entry || now >= entry.resetAt) {
+    if (entry) loginAttempts.delete(ip);
+    return { allowed: true };
+  }
+  if (entry.count >= LOGIN_MAX_ATTEMPTS) {
+    return { allowed: false, retryAfterSec: Math.ceil((entry.resetAt - now) / 1000) };
+  }
+  return { allowed: true };
+}
+
+function recordLoginFailure(ip: string): void {
+  const now = Date.now();
+  const entry = loginAttempts.get(ip);
+  if (!entry || now >= entry.resetAt) {
+    loginAttempts.set(ip, { count: 1, resetAt: now + LOGIN_WINDOW_MS });
+  } else {
+    entry.count += 1;
+  }
 }
 
 function getCookie(req: Request, name: string): string | null {
@@ -39,10 +108,14 @@ function getCookie(req: Request, name: string): string | null {
 
 function isAuthorized(req: Request, url: URL, password: string | undefined, allowQueryToken = false): boolean {
   if (!password) return true;
-  if (allowQueryToken && url.searchParams.get("token") === password) return true;
+  if (allowQueryToken) {
+    const queryToken = url.searchParams.get("token");
+    if (queryToken && safeEqual(queryToken, deriveSubToken(password))) return true;
+  }
   const auth = req.headers.get("authorization");
-  if (auth === `Bearer ${password}`) return true;
-  if (getCookie(req, AUTH_COOKIE_NAME) === password) return true;
+  if (auth?.startsWith("Bearer ") && safeEqual(auth.slice(7), password)) return true;
+  const cookie = getCookie(req, AUTH_COOKIE_NAME);
+  if (cookie && safeEqual(cookie, deriveSessionToken(password))) return true;
   return false;
 }
 
@@ -165,12 +238,13 @@ function buildListResponse(config: Config) {
       }),
     })),
   );
+  const password = getPassword(config);
   return {
     subscriptions,
     filter: config.filter ?? "",
     lastUpdatedAt: updatedTimes.at(-1) ?? null,
     allNodeNames: allProxies.map((p) => p.name),
-    subToken: getPassword(config) ?? "",
+    subToken: password ? deriveSubToken(password) : "",
   };
 }
 
@@ -260,7 +334,7 @@ const server = Bun.serve({
   routes: {
     "/": indexHtml,
   },
-  async fetch(req) {
+  async fetch(req, srv) {
     const url = new URL(req.url);
 
     if (url.pathname === "/api/auth/status" && req.method === "GET") {
@@ -284,15 +358,29 @@ const server = Bun.serve({
         if (!password) {
           return Response.json({ ok: true });
         }
+        const clientIp = getClientIp(req, srv);
+        const rate = checkLoginRateLimit(clientIp);
+        if (!rate.allowed) {
+          return Response.json(
+            { error: "尝试次数过多，请稍后再试" },
+            {
+              status: 429,
+              headers: { "retry-after": String(rate.retryAfterSec ?? 60) },
+            },
+          );
+        }
         const body = (await req.json()) as Record<string, unknown>;
-        if (typeof body?.password !== "string" || body.password !== password) {
+        if (typeof body?.password !== "string" || !safeEqual(body.password, password)) {
+          recordLoginFailure(clientIp);
           return Response.json({ error: "密码错误" }, { status: 401 });
         }
+        loginAttempts.delete(clientIp);
+        const sessionToken = deriveSessionToken(password);
         return Response.json(
           { ok: true },
           {
             headers: {
-              "set-cookie": `${AUTH_COOKIE_NAME}=${encodeURIComponent(password)}; HttpOnly; Path=/; SameSite=Lax; Max-Age=2592000`,
+              "set-cookie": buildAuthCookie(sessionToken, 2592000, isHttpsRequest(req, url)),
             },
           },
         );
@@ -306,7 +394,7 @@ const server = Bun.serve({
         { ok: true },
         {
           headers: {
-            "set-cookie": `${AUTH_COOKIE_NAME}=; HttpOnly; Path=/; SameSite=Lax; Max-Age=0`,
+            "set-cookie": buildAuthCookie("", 0, isHttpsRequest(req, url)),
           },
         },
       );
