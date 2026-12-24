@@ -223,6 +223,30 @@ const server = Bun.serve({
       }
     }
 
+    if (url.pathname === "/api/filter" && req.method === "PUT") {
+      try {
+        const body = (await req.json()) as Record<string, unknown>;
+        if (typeof body?.filter !== "string") {
+          return Response.json({ error: "Invalid filter" }, { status: 400 });
+        }
+        const trimmed = body.filter.trim();
+        if (trimmed) {
+          try {
+            new RegExp(trimmed);
+          } catch {
+            return Response.json({ error: "正则表达式语法错误" }, { status: 400 });
+          }
+        }
+        const config = await loadConfig();
+        config.filter = trimmed || undefined;
+        await saveConfig(config);
+        return Response.json({ filter: config.filter ?? "" });
+      } catch (err) {
+        console.error("[sub-ok] failed to save filter:", err);
+        return Response.json({ error: "Failed to save filter" }, { status: 500 });
+      }
+    }
+
     if (url.pathname === "/api/rules" && req.method === "GET") {
       try {
         const config = await loadConfig();

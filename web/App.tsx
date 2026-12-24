@@ -56,6 +56,9 @@ export function App() {
   const [copied, setCopied] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
+  const [filter, setFilter] = useState("");
+  const [savingFilter, setSavingFilter] = useState(false);
+
   const [ruleUrl, setRuleUrl] = useState("");
   const [rulesMeta, setRulesMeta] = useState<Omit<RulesResponse, "ruleUrl">>({
     updatedAt: null,
@@ -75,6 +78,7 @@ export function App() {
 
   const applyResponse = (data: SubscriptionsResponse) => {
     setSubscriptions(data.subscriptions);
+    setFilter(data.filter);
     setLastUpdatedAt(data.lastUpdatedAt);
   };
 
@@ -140,6 +144,26 @@ export function App() {
       setError(err instanceof Error ? err.message : "刷新订阅失败");
     } finally {
       setRefreshingIndex(null);
+    }
+  };
+
+  const handleSaveFilter = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setSavingFilter(true);
+    setError(null);
+    try {
+      const res = await fetch("/api/filter", {
+        method: "PUT",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ filter: filter.trim() }),
+      });
+      const data = (await res.json()) as { filter?: string; error?: string };
+      if (!res.ok) throw new Error(data.error ?? `HTTP ${res.status}`);
+      setFilter(data.filter ?? "");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "保存过滤规则失败");
+    } finally {
+      setSavingFilter(false);
     }
   };
 
@@ -352,6 +376,27 @@ export function App() {
               </TableBody>
             </Table>
           )}
+        </CardContent>
+      </Card>
+
+      <Card>
+        <CardHeader>
+          <CardTitle>节点过滤</CardTitle>
+          <CardDescription>
+            使用正则表达式筛选保留的节点（如 <code className="rounded bg-muted px-1 py-0.5 text-xs">日本|香港</code>），留空表示不过滤
+          </CardDescription>
+        </CardHeader>
+        <CardContent>
+          <form onSubmit={handleSaveFilter} className="flex gap-2">
+            <Input
+              placeholder="输入正则表达式，留空表示不过滤"
+              value={filter}
+              onChange={(e) => setFilter(e.target.value)}
+            />
+            <Button type="submit" disabled={savingFilter}>
+              {savingFilter ? "保存中..." : "保存"}
+            </Button>
+          </form>
         </CardContent>
       </Card>
 
