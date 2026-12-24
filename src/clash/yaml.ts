@@ -80,8 +80,10 @@ export function buildClashYaml(
   ]);
 
   const validRules: string[] = [];
-  for (const rule of rules) {
-    const parts = rule.split(",").map((p) => p.trim());
+  for (const rawRule of rules) {
+    const trimmed = rawRule.trim();
+    if (!trimmed || trimmed.startsWith("#")) continue;
+    const parts = trimmed.split(",").map((p) => p.trim());
     const type = parts[0];
     if (!type || !SUPPORTED_CLASH_RULE_TYPES.has(type)) continue;
     const target = parts.at(-1) === "no-resolve" ? parts.at(-2) : parts.at(-1);

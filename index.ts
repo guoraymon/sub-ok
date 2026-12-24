@@ -10,7 +10,7 @@ import {
   type RulesCache,
   type RulesCacheStore,
 } from "./src/clash/rules";
-import { buildClashYaml } from "./src/clash/yaml";
+import { buildClashYaml, buildProxyGroups } from "./src/clash/yaml";
 import {
   loadConfig,
   saveConfig,
@@ -354,17 +354,42 @@ function buildListResponse(config: Config) {
 }
 
 function buildRulesResponse(config: Config) {
+  const seen = new Set<string>();
+  const allProxies = parseProxies(
+    config.subscriptions.map((sub) => ({
+      prefix: sub.name,
+      uris: (cache[sub.url]?.nodes ?? []).filter((u) => {
+        if (seen.has(u)) return false;
+        seen.add(u);
+        return true;
+      }),
+    })),
+  );
+  let filteredProxies = allProxies;
+  if (config.filter) {
+    try {
+      const regex = new RegExp(config.filter);
+      filteredProxies = allProxies.filter((p) => regex.test(p.name));
+    } catch {
+      // ignore invalid regex
+    }
+  }
+
   return {
     activeRuleUrl: config.activeRuleUrl ?? "",
     customRules: config.customRules ?? [],
     rules: config.rules.map((rule) => {
       const cached = rulesCache[rule.url];
+      const effectiveGroups = cached
+        ? buildProxyGroups(filteredProxies, cached.groups).map((g) => g.name)
+        : [];
       return {
         ...rule,
         cacheTtlHours: rule.cacheTtlHours ?? DEFAULT_RULE_TTL_HOURS,
         updatedAt: cached?.updatedAt ?? null,
         groupCount: cached?.groups.length ?? 0,
         ruleCount: cached?.rules.length ?? 0,
+        groupNames: effectiveGroups,
       };
     }),
   };
@@ -532,7 +557,10 @@ const server = Bun.serve({
         const proxies = buildProxiesFromLists(config, lists);
         const activeRule = config.rules.find((r) => r.url === config.activeRuleUrl);
         const rules = activeRule ? await getOrRefreshRule(activeRule, forceRefresh) : null;
-        const mergedRules = [...(config.customRules ?? []), ...(rules?.rules ?? [])];
+        const activeCustomRules = (config.customRules ?? []).filter(
+          (line) => !line.trim().startsWith("#"),
+        );
+        const mergedRules = [...activeCustomRules, ...(rules?.rules ?? [])];
         const yaml = buildClashYaml(proxies, rules?.groups ?? [], mergedRules);
         return new Response(yaml, {
           headers: { "content-type": "text/yaml; charset=utf-8" },
@@ -594,7 +622,10 @@ const server = Bun.serve({
         }
         const targetSub = config.subscriptions[idx]!;
         await refreshOne(targetSub, getSubTtlMs(targetSub));
-        return Response.json(buildListResponse(config));
+        return Response.json({
+          ...buildListResponse(config),
+          rules: buildRulesResponse(config),
+        });
       } catch (err) {
         console.error("[sub-ok] failed to refresh subscription:", err);
         return Response.json({ error: "Failed to refresh subscription" }, { status: 500 });
@@ -639,7 +670,10 @@ const server = Bun.serve({
         await Promise.all(
           config.subscriptions.map((sub) => refreshOne(sub, getSubTtlMs(sub))),
         );
-        return Response.json(buildListResponse(config));
+        return Response.json({
+          ...buildListResponse(config),
+          rules: buildRulesResponse(config),
+        });
       } catch (err) {
         console.error("[sub-ok] failed to refresh subscriptions:", err);
         return Response.json({ error: "Failed to refresh subscriptions" }, { status: 500 });
@@ -663,7 +697,10 @@ const server = Bun.serve({
         const config = await loadConfig();
         config.filter = trimmed || undefined;
         await saveConfig(config);
-        return Response.json({ filter: config.filter ?? "" });
+        return Response.json({
+          filter: config.filter ?? "",
+          rules: buildRulesResponse(config),
+        });
       } catch (err) {
         console.error("[sub-ok] failed to save filter:", err);
         return Response.json({ error: "Failed to save filter" }, { status: 500 });
@@ -711,7 +748,7 @@ const server = Bun.serve({
         const cleaned = body.customRules
           .filter((line): line is string => typeof line === "string")
           .map((line) => line.trim())
-          .filter((line) => line && !line.startsWith("#"));
+          .filter((line) => line.length > 0);
         const config = await loadConfig();
         config.customRules = cleaned.length > 0 ? cleaned : undefined;
         await saveConfig(config);

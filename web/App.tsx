@@ -1,9 +1,13 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
+  AlertTriangle,
   Check,
   Clock,
   Copy,
+  Download,
   ExternalLink,
+  Eye,
+  EyeOff,
   Lock,
   LogOut,
   Pencil,
@@ -39,6 +43,7 @@ interface SubscriptionsResponse {
   lastUpdatedAt: string | null;
   allNodeNames: string[];
   subToken: string;
+  rules?: RulesResponse;
 }
 
 interface RuleItem {
@@ -48,12 +53,35 @@ interface RuleItem {
   updatedAt: string | null;
   groupCount: number;
   ruleCount: number;
+  groupNames?: string[];
 }
 
 interface RulesResponse {
   activeRuleUrl: string;
   customRules: string[];
   rules: RuleItem[];
+}
+
+const SUPPORTED_RULE_TYPES = new Set([
+  "DOMAIN",
+  "DOMAIN-SUFFIX",
+  "DOMAIN-KEYWORD",
+  "GEOIP",
+  "IP-CIDR",
+  "IP-CIDR6",
+  "SRC-IP-CIDR",
+  "SRC-PORT",
+  "DST-PORT",
+  "PROCESS-NAME",
+  "PROCESS-PATH",
+  "MATCH",
+]);
+
+const BUILTIN_RULE_TARGETS = ["DIRECT", "REJECT", "REJECT-DROP", "PASS"];
+
+function maskToken(token: string): string {
+  if (token.length <= 10) return "••••••••";
+  return `${token.slice(0, 4)}••••••••${token.slice(-4)}`;
 }
 
 function formatTime(iso: string | null): string {
@@ -84,6 +112,7 @@ export function App() {
   const [refreshingAll, setRefreshingAll] = useState(false);
   const [refreshingIndex, setRefreshingIndex] = useState<number | null>(null);
   const [copied, setCopied] = useState(false);
+  const [showSubToken, setShowSubToken] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   const [filter, setFilter] = useState("");
@@ -99,6 +128,7 @@ export function App() {
   const [savingCustomRules, setSavingCustomRules] = useState(false);
   const [customRulesSavedHint, setCustomRulesSavedHint] = useState(false);
   const [refreshingRuleIndex, setRefreshingRuleIndex] = useState<number | null>(null);
+  const customRulesRef = useRef<HTMLTextAreaElement | null>(null);
 
   const [dialogOpen, setDialogOpen] = useState(false);
   const [editingIndex, setEditingIndex] = useState<number | null>(null);
@@ -120,6 +150,13 @@ export function App() {
     ? `${window.location.origin}/sub?token=${encodeURIComponent(subToken)}`
     : `${window.location.origin}/sub`;
 
+  const displaySubUrl =
+    subToken && !showSubToken
+      ? `${window.location.origin}/sub?token=${maskToken(subToken)}`
+      : subUrl;
+
+  const clashInstallUrl = `clash://install-config?url=${encodeURIComponent(subUrl)}&name=${encodeURIComponent("sub-ok")}`;
+
   const apiFetch = useCallback(async (input: string, init?: RequestInit): Promise<Response> => {
     const res = await fetch(input, init);
     if (res.status === 401) {
@@ -139,6 +176,9 @@ export function App() {
     setLastUpdatedAt(data.lastUpdatedAt);
     setAllNodeNames(data.allNodeNames);
     setSubToken(data.subToken ?? "");
+    if (data.rules) {
+      applyRulesResponse(data.rules, false);
+    }
   };
 
   const applyRulesResponse = (data: RulesResponse, syncCustomRules = true) => {
@@ -287,11 +327,18 @@ export function App() {
         body: JSON.stringify({ filter: filter.trim() }),
       });
       if (res.status === 401) return;
-      const data = (await res.json()) as { filter?: string; error?: string };
+      const data = (await res.json()) as {
+        filter?: string;
+        rules?: RulesResponse;
+        error?: string;
+      };
       if (!res.ok) throw new Error(data.error ?? `HTTP ${res.status}`);
       const nextFilter = data.filter ?? "";
       setFilter(nextFilter);
       setSavedFilter(nextFilter);
+      if (data.rules) {
+        applyRulesResponse(data.rules, false);
+      }
       setFilterSavedHint(true);
     } catch (err) {
       setError(err instanceof Error ? err.message : "保存过滤规则失败");
@@ -424,7 +471,7 @@ export function App() {
       const lines = customRulesText
         .split(/\r?\n/)
         .map((line) => line.trim())
-        .filter((line) => line && !line.startsWith("#"));
+        .filter((line) => line.length > 0);
       const res = await apiFetch("/api/rules/custom", {
         method: "PUT",
         headers: { "content-type": "application/json" },
@@ -521,10 +568,104 @@ export function App() {
     raw
       .split(/\r?\n/)
       .map((line) => line.trim())
-      .filter((line) => line && !line.startsWith("#"))
+      .filter((line) => line.length > 0)
       .join("\n");
   const customRulesDirty =
     normalizeCustomRules(customRulesText) !== normalizeCustomRules(savedCustomRulesText);
+
+  const savedOutputNodes = (() => {
+    const pattern = savedFilter.trim();
+    if (!pattern) return allNodeNames;
+    try {
+      const regex = new RegExp(pattern);
+      return allNodeNames.filter((nodeName) => regex.test(nodeName));
+    } catch {
+      return allNodeNames;
+    }
+  })();
+
+  const activeRule = rules.find((r) => r.url === activeRuleUrl) ?? null;
+  const activeGroupNames = activeRule?.groupNames ?? [];
+  const quickInsertTargets = [
+    ...activeGroupNames,
+    "DIRECT",
+    "REJECT",
+  ];
+
+  const handleInsertRuleTarget = (target: string) => {
+    const el = customRulesRef.current;
+    if (!el) {
+      setCustomRulesText((prev) => (prev ? `${prev}${target}` : target));
+      if (customRulesSavedHint) setCustomRulesSavedHint(false);
+      return;
+    }
+    const start = el.selectionStart ?? customRulesText.length;
+    const end = el.selectionEnd ?? customRulesText.length;
+    const before = customRulesText.slice(0, start);
+    const after = customRulesText.slice(end);
+    const needsComma =
+      before.length > 0 && !before.endsWith(",") && !before.endsWith("\n") && !before.endsWith(" ");
+    const insertion = `${needsComma ? "," : ""}${target}`;
+    const next = `${before}${insertion}${after}`;
+    setCustomRulesText(next);
+    if (customRulesSavedHint) setCustomRulesSavedHint(false);
+    requestAnimationFrame(() => {
+      el.focus();
+      const cursor = start + insertion.length;
+      el.setSelectionRange(cursor, cursor);
+    });
+  };
+
+  const customRuleWarnings = (() => {
+    const canCheckTargets = !activeRule || Boolean(activeRule.updatedAt);
+    const validTargets = new Set<string>([
+      ...BUILTIN_RULE_TARGETS,
+      ...activeGroupNames,
+      ...savedOutputNodes,
+    ]);
+    const warnings: { lineNo: number; message: string }[] = [];
+    const lines = customRulesText.split(/\r?\n/);
+    for (let i = 0; i < lines.length; i++) {
+      const line = lines[i]!.trim();
+      if (!line || line.startsWith("#")) continue;
+      const parts = line.split(",").map((p) => p.trim());
+      const type = parts[0] ?? "";
+      if (!SUPPORTED_RULE_TYPES.has(type)) {
+        warnings.push({
+          lineNo: i + 1,
+          message: `不支持的规则类型「${type || "空"}」（生成 YAML 时将被跳过）`,
+        });
+        continue;
+      }
+      const hasNoResolve = parts.at(-1) === "no-resolve";
+      if (type === "MATCH") {
+        if (parts.length !== 2 || !parts[1]) {
+          warnings.push({
+            lineNo: i + 1,
+            message: "MATCH 规则格式应为 MATCH,策略组",
+          });
+          continue;
+        }
+      } else {
+        const expectedLen = hasNoResolve ? 4 : 3;
+        if (parts.length !== expectedLen || !parts[1] || !parts[2]) {
+          warnings.push({
+            lineNo: i + 1,
+            message: `参数格式有误，标准格式为 ${type},匹配值,策略组`,
+          });
+          continue;
+        }
+      }
+      const target = hasNoResolve ? parts.at(-2) : parts.at(-1);
+      if (canCheckTargets && target && !validTargets.has(target)) {
+        warnings.push({
+          lineNo: i + 1,
+          message: `目标策略组或节点「${target}」在当前生效配置中不存在（生成 YAML 时将被丢弃）`,
+        });
+      }
+    }
+    return warnings;
+  })();
 
   const filterPreview = (() => {
     const pattern = filter.trim();
@@ -590,44 +731,17 @@ export function App() {
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
           <h1 className="text-2xl font-semibold tracking-tight">sub-ok 管理面板</h1>
-          <p className="mt-1 flex items-center gap-1.5 text-sm text-muted-foreground">
-            <Clock className="h-3.5 w-3.5" />
-            最近更新：{formatTime(lastUpdatedAt)}
+          <p className="mt-1 text-sm text-muted-foreground">
+            轻量级多机场订阅聚合与 Clash 分流管理
           </p>
         </div>
 
-        <div className="flex items-center gap-2">
-          <Button variant="outline" size="sm" onClick={handleCopy}>
-            {copied ? <Check className="h-4 w-4" /> : <Copy className="h-4 w-4" />}
-            {copied ? "已复制" : "复制订阅地址"}
+        {authRequired && (
+          <Button variant="outline" size="sm" onClick={handleLogout}>
+            <LogOut className="h-4 w-4" />
+            退出登录
           </Button>
-          <Button
-            variant="outline"
-            size="sm"
-            onClick={() => window.open(subUrl, "_blank", "noopener,noreferrer")}
-          >
-            <ExternalLink className="h-4 w-4" />
-            预览订阅
-          </Button>
-          <Button
-            variant="outline"
-            size="sm"
-            onClick={handleRefreshAll}
-            disabled={refreshingAll || refreshingIndex !== null}
-          >
-            <RefreshCw className={`h-4 w-4 ${refreshingAll ? "animate-spin" : ""}`} />
-            {refreshingAll ? "刷新中..." : "全部刷新"}
-          </Button>
-          <Button size="sm" onClick={openAddDialog}>
-            <Plus className="h-4 w-4" />
-            新增订阅
-          </Button>
-          {authRequired && (
-            <Button variant="ghost" size="icon" aria-label="退出登录" onClick={handleLogout}>
-              <LogOut className="h-4 w-4" />
-            </Button>
-          )}
-        </div>
+        )}
       </div>
 
       {error && (
@@ -636,12 +750,117 @@ export function App() {
         </div>
       )}
 
+      <Card className="border-primary/20 bg-muted/20">
+        <CardContent className="space-y-4 pt-6">
+          <div className="flex flex-wrap items-start justify-between gap-4">
+            <div className="grid flex-1 grid-cols-1 gap-3 sm:grid-cols-3">
+              <div className="rounded-md border bg-background px-3.5 py-2.5">
+                <div className="text-xs text-muted-foreground">最终输出节点</div>
+                <div className="mt-1 text-sm font-semibold">
+                  {loading ? (
+                    "..."
+                  ) : (
+                    <>
+                      保留 {savedOutputNodes.length}
+                      <span className="ml-1 font-normal text-muted-foreground">
+                        / 总计 {allNodeNames.length}
+                      </span>
+                    </>
+                  )}
+                </div>
+              </div>
+              <div className="rounded-md border bg-background px-3.5 py-2.5">
+                <div className="text-xs text-muted-foreground">当前生效分流规则</div>
+                <div className="mt-1 truncate text-sm font-semibold">
+                  {loading ? (
+                    "..."
+                  ) : activeRule ? (
+                    activeRule.name
+                  ) : (
+                    <span className="font-normal text-muted-foreground">未启用远程规则</span>
+                  )}
+                </div>
+              </div>
+              <div className="rounded-md border bg-background px-3.5 py-2.5">
+                <div className="flex items-center gap-1 text-xs text-muted-foreground">
+                  <Clock className="h-3 w-3" />
+                  最近更新时间
+                </div>
+                <div className="mt-1 text-sm font-medium">{formatTime(lastUpdatedAt)}</div>
+              </div>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-md border bg-background px-3 py-2">
+            <div className="flex min-w-0 flex-1 items-center gap-2">
+              <span className="shrink-0 text-xs font-medium text-muted-foreground">聚合地址</span>
+              <code className="truncate font-mono text-xs text-foreground">{displaySubUrl}</code>
+              {subToken && (
+                <button
+                  type="button"
+                  onClick={() => setShowSubToken((v) => !v)}
+                  className="shrink-0 rounded p-1 text-muted-foreground transition-colors hover:bg-muted hover:text-foreground cursor-pointer"
+                  aria-label={showSubToken ? "隐藏订阅 Token" : "显示完整订阅地址"}
+                  title={showSubToken ? "隐藏订阅 Token" : "显示完整订阅地址"}
+                >
+                  {showSubToken ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
+                </button>
+              )}
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              <Button size="sm" onClick={handleCopy}>
+                {copied ? <Check className="h-4 w-4" /> : <Copy className="h-4 w-4" />}
+                {copied ? "已复制" : "复制订阅地址"}
+              </Button>
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => {
+                  window.location.href = clashInstallUrl;
+                }}
+              >
+                <Download className="h-4 w-4" />
+                一键导入 Clash
+              </Button>
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => window.open(subUrl, "_blank", "noopener,noreferrer")}
+              >
+                <ExternalLink className="h-4 w-4" />
+                预览 YAML
+              </Button>
+            </div>
+          </div>
+        </CardContent>
+      </Card>
+
       <Card>
         <CardHeader>
-          <CardTitle>订阅列表</CardTitle>
-          <CardDescription>
-            聚合订阅地址：<code className="rounded bg-muted px-1.5 py-0.5 text-xs">{subUrl}</code>
-          </CardDescription>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <CardTitle>订阅列表</CardTitle>
+              <CardDescription className="mt-1">
+                管理上游机场订阅源，节点名称会自动添加订阅名作为前缀防冲突
+              </CardDescription>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={handleRefreshAll}
+                disabled={refreshingAll || refreshingIndex !== null || subscriptions.length === 0}
+              >
+                <RefreshCw className={`h-4 w-4 ${refreshingAll ? "animate-spin" : ""}`} />
+                {refreshingAll ? "刷新中..." : "全部刷新"}
+              </Button>
+              <Button size="sm" onClick={openAddDialog}>
+                <Plus className="h-4 w-4" />
+                新增订阅
+              </Button>
+            </div>
+          </div>
         </CardHeader>
         <CardContent>
           {loading ? (
@@ -816,13 +1035,24 @@ export function App() {
             <div>
               <CardTitle>分流规则（Clash）</CardTitle>
               <CardDescription className="mt-1">
-                可配置多套 ACL4SSR 规则并单选启用，每套规则独立缓存
+                可配置多套 ACL4SSR 规则并单选启用（再次点击当前启用行可取消启用），每套规则独立缓存
               </CardDescription>
             </div>
-            <Button size="sm" variant="outline" onClick={openAddRuleDialog}>
-              <Plus className="h-4 w-4" />
-              新增规则
-            </Button>
+            <div className="flex flex-wrap items-center gap-2">
+              {activeRuleUrl && (
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  onClick={() => handleSelectActiveRule("")}
+                >
+                  取消启用远程规则
+                </Button>
+              )}
+              <Button size="sm" variant="outline" onClick={openAddRuleDialog}>
+                <Plus className="h-4 w-4" />
+                新增规则
+              </Button>
+            </div>
           </div>
         </CardHeader>
         <CardContent className="space-y-6">
@@ -835,7 +1065,7 @@ export function App() {
               <TableHeader>
                 <TableRow>
                   <TableHead className="w-16">启用</TableHead>
-                  <TableHead className="w-32">名称</TableHead>
+                  <TableHead className="w-44">名称</TableHead>
                   <TableHead>规则地址</TableHead>
                   <TableHead className="w-36">策略组 / 规则</TableHead>
                   <TableHead className="w-40">更新时间</TableHead>
@@ -847,18 +1077,32 @@ export function App() {
                   const isActive = rule.url === activeRuleUrl;
                   const isRefreshing = refreshingRuleIndex === idx;
                   return (
-                    <TableRow key={`${rule.name}-${idx}`}>
-                      <TableCell>
+                    <TableRow
+                      key={`${rule.name}-${idx}`}
+                      onClick={() => handleSelectActiveRule(isActive ? "" : rule.url)}
+                      className={`cursor-pointer ${isActive ? "bg-primary/5 hover:bg-primary/10" : ""}`}
+                    >
+                      <TableCell onClick={(e) => e.stopPropagation()}>
                         <input
                           type="radio"
                           name="active-rule"
                           checked={isActive}
-                          onChange={() => handleSelectActiveRule(rule.url)}
+                          onChange={() => {}}
+                          onClick={() => handleSelectActiveRule(isActive ? "" : rule.url)}
                           className="h-4 w-4 cursor-pointer accent-primary"
-                          aria-label={`启用 ${rule.name}`}
+                          aria-label={isActive ? `取消启用 ${rule.name}` : `启用 ${rule.name}`}
                         />
                       </TableCell>
-                      <TableCell className="font-medium">{rule.name}</TableCell>
+                      <TableCell className="font-medium">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span>{rule.name}</span>
+                          {isActive && (
+                            <span className="rounded bg-emerald-500/15 px-1.5 py-0.5 text-[11px] font-normal text-emerald-700 dark:text-emerald-400">
+                              生效中
+                            </span>
+                          )}
+                        </div>
+                      </TableCell>
                       <TableCell className="max-w-xs truncate font-mono text-xs text-muted-foreground">
                         {rule.url}
                       </TableCell>
@@ -871,7 +1115,7 @@ export function App() {
                           缓存 {rule.cacheTtlHours} 小时
                         </div>
                       </TableCell>
-                      <TableCell className="text-right">
+                      <TableCell className="text-right" onClick={(e) => e.stopPropagation()}>
                         <div className="inline-flex items-center gap-1">
                           <Button
                             variant="ghost"
@@ -909,10 +1153,10 @@ export function App() {
             </Table>
           )}
 
-          <form onSubmit={handleSaveCustomRules} className="space-y-2 border-t pt-4">
+          <form onSubmit={handleSaveCustomRules} className="space-y-2.5 border-t pt-4">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <label className="flex items-center gap-2 text-sm font-medium" htmlFor="custom-rules">
-                <span>自定义补充规则（优先于远程分流规则匹配，每行一条）</span>
+                <span>自定义补充规则（优先于远程分流规则匹配，每行一条，支持 # 注释）</span>
                 {customRulesDirty && (
                   <span className="rounded bg-amber-500/15 px-2 py-0.5 text-xs font-normal text-amber-700 dark:text-amber-400">
                     未保存更改
@@ -936,10 +1180,32 @@ export function App() {
                 )}
               </Button>
             </div>
+
+            <div className="flex flex-wrap items-center gap-1.5 text-xs">
+              <span className="text-muted-foreground">点击插入目标组：</span>
+              {quickInsertTargets.map((target) => (
+                <button
+                  key={target}
+                  type="button"
+                  onClick={() => handleInsertRuleTarget(target)}
+                  className="rounded border bg-muted/50 px-2 py-0.5 font-mono text-xs text-foreground transition-colors hover:bg-muted cursor-pointer"
+                  title={`在光标处插入 ${target}`}
+                >
+                  {target}
+                </button>
+              ))}
+              {activeRule && !activeRule.updatedAt && (
+                <span className="text-muted-foreground">（刷新生效规则后可展示远程策略组）</span>
+              )}
+            </div>
+
             <textarea
+              ref={customRulesRef}
               id="custom-rules"
-              rows={4}
-              placeholder={"DOMAIN-SUFFIX,openai.com,🚀 节点选择\nDOMAIN-SUFFIX,example.com,DIRECT"}
+              rows={5}
+              placeholder={
+                "# 示例：OpenAI 走节点选择\nDOMAIN-SUFFIX,openai.com,🚀 节点选择\nDOMAIN-SUFFIX,example.com,DIRECT"
+              }
               value={customRulesText}
               onChange={(e) => {
                 setCustomRulesText(e.target.value);
@@ -947,6 +1213,19 @@ export function App() {
               }}
               className="flex w-full rounded-md border border-input bg-transparent px-3 py-2 font-mono text-xs shadow-xs placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
             />
+
+            {customRuleWarnings.length > 0 && (
+              <div className="space-y-1 rounded-md border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs text-amber-800 dark:text-amber-300">
+                {customRuleWarnings.map((w) => (
+                  <div key={`${w.lineNo}-${w.message}`} className="flex items-start gap-1.5">
+                    <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+                    <span>
+                      第 {w.lineNo} 行：{w.message}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            )}
           </form>
         </CardContent>
       </Card>

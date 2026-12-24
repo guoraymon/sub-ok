@@ -124,17 +124,19 @@ describe("buildClashYaml", () => {
     expect(yaml).toContain("rules: []");
   });
 
-  test("trims rule whitespace and accepts proxy names and Mihomo targets", () => {
+  test("trims rule whitespace, ignores comment lines, and accepts proxy names and Mihomo targets", () => {
     const yaml = buildClashYaml(
       [{ name: "[Sub] HK", type: "vless", server: "1.1.1.1", port: 443, uuid: "u", udp: true }],
       [],
       [
+        "# OpenAI direct comment",
         "DOMAIN-SUFFIX, openai.com, DIRECT",
         "DOMAIN-SUFFIX, example.com, [Sub] HK",
         "DOMAIN-SUFFIX, ad.com, REJECT-DROP",
         "DOMAIN-SUFFIX, bypass.com, PASS",
       ],
     );
+    expect(yaml).not.toContain("# OpenAI direct comment");
     expect(yaml).toContain('"DOMAIN-SUFFIX,openai.com,DIRECT"');
     expect(yaml).toContain('"DOMAIN-SUFFIX,example.com,[Sub] HK"');
     expect(yaml).toContain('"DOMAIN-SUFFIX,ad.com,REJECT-DROP"');

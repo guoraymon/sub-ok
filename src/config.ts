@@ -94,7 +94,7 @@ export async function loadConfig(path = "./config.json"): Promise<Config> {
     ? raw.customRules
         .filter((line): line is string => typeof line === "string")
         .map((line) => line.trim())
-        .filter((line) => line && !line.startsWith("#"))
+        .filter((line) => line.length > 0)
     : undefined;
 
   return {
