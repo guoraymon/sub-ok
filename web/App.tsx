@@ -25,6 +25,13 @@ interface SubscriptionsResponse {
   lastUpdatedAt: string | null;
 }
 
+interface RulesResponse {
+  ruleUrl: string;
+  updatedAt: string | null;
+  groupCount: number;
+  ruleCount: number;
+}
+
 function formatTime(iso: string | null): string {
   if (!iso) return "尚未更新";
   return new Date(iso).toLocaleString("zh-CN", {
@@ -47,6 +54,15 @@ export function App() {
   const [copied, setCopied] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
+  const [ruleUrl, setRuleUrl] = useState("");
+  const [rulesMeta, setRulesMeta] = useState<Omit<RulesResponse, "ruleUrl">>({
+    updatedAt: null,
+    groupCount: 0,
+    ruleCount: 0,
+  });
+  const [savingRule, setSavingRule] = useState(false);
+  const [refreshingRule, setRefreshingRule] = useState(false);
+
   const [dialogOpen, setDialogOpen] = useState(false);
   const [editingIndex, setEditingIndex] = useState<number | null>(null);
   const [name, setName] = useState("");
@@ -60,22 +76,36 @@ export function App() {
     setLastUpdatedAt(data.lastUpdatedAt);
   };
 
-  const fetchList = useCallback(async () => {
+  const applyRulesResponse = (data: RulesResponse) => {
+    setRuleUrl(data.ruleUrl);
+    setRulesMeta({
+      updatedAt: data.updatedAt,
+      groupCount: data.groupCount,
+      ruleCount: data.ruleCount,
+    });
+  };
+
+  const fetchAll = useCallback(async () => {
     try {
       setError(null);
-      const res = await fetch("/api/subscriptions");
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      applyResponse((await res.json()) as SubscriptionsResponse);
+      const [subRes, rulesRes] = await Promise.all([
+        fetch("/api/subscriptions"),
+        fetch("/api/rules"),
+      ]);
+      if (!subRes.ok) throw new Error(`HTTP ${subRes.status}`);
+      if (!rulesRes.ok) throw new Error(`HTTP ${rulesRes.status}`);
+      applyResponse((await subRes.json()) as SubscriptionsResponse);
+      applyRulesResponse((await rulesRes.json()) as RulesResponse);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "加载订阅失败");
+      setError(err instanceof Error ? err.message : "加载配置失败");
     } finally {
       setLoading(false);
     }
   }, []);
 
   useEffect(() => {
-    void fetchList();
-  }, [fetchList]);
+    void fetchAll();
+  }, [fetchAll]);
 
   const handleCopy = async () => {
     await navigator.clipboard.writeText(subUrl);
@@ -108,6 +138,39 @@ export function App() {
       setError(err instanceof Error ? err.message : "刷新订阅失败");
     } finally {
       setRefreshingIndex(null);
+    }
+  };
+
+  const handleSaveRuleUrl = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setSavingRule(true);
+    setError(null);
+    try {
+      const res = await fetch("/api/rules", {
+        method: "PUT",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ ruleUrl: ruleUrl.trim() }),
+      });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      applyRulesResponse((await res.json()) as RulesResponse);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "保存分流规则失败");
+    } finally {
+      setSavingRule(false);
+    }
+  };
+
+  const handleRefreshRules = async () => {
+    setRefreshingRule(true);
+    setError(null);
+    try {
+      const res = await fetch("/api/rules/refresh", { method: "POST" });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      applyRulesResponse((await res.json()) as RulesResponse);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "更新分流规则失败");
+    } finally {
+      setRefreshingRule(false);
     }
   };
 
@@ -274,6 +337,47 @@ export function App() {
               </TableBody>
             </Table>
           )}
+        </CardContent>
+      </Card>
+
+      <Card>
+        <CardHeader>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <CardTitle>分流规则（Clash）</CardTitle>
+              <CardDescription className="mt-1">
+                配置 ACL4SSR 规则地址，生成 Clash 策略组与分流规则
+              </CardDescription>
+            </div>
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={handleRefreshRules}
+              disabled={refreshingRule || !ruleUrl.trim()}
+            >
+              <RefreshCw className={`h-4 w-4 ${refreshingRule ? "animate-spin" : ""}`} />
+              {refreshingRule ? "更新中..." : "更新规则"}
+            </Button>
+          </div>
+        </CardHeader>
+        <CardContent className="space-y-3">
+          <form onSubmit={handleSaveRuleUrl} className="flex gap-2">
+            <Input
+              type="url"
+              placeholder="输入 ACL4SSR .ini 规则地址，例如 https://raw.githubusercontent.com/..."
+              value={ruleUrl}
+              onChange={(e) => setRuleUrl(e.target.value)}
+            />
+            <Button type="submit" disabled={savingRule}>
+              {savingRule ? "保存中..." : "保存"}
+            </Button>
+          </form>
+          <p className="text-xs text-muted-foreground">
+            规则更新时间：{formatTime(rulesMeta.updatedAt)}
+            {rulesMeta.updatedAt
+              ? `（${rulesMeta.groupCount} 个策略组，${rulesMeta.ruleCount} 条规则）`
+              : ""}
+          </p>
         </CardContent>
       </Card>
 

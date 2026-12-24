@@ -103,21 +103,27 @@ export function parseVlessUri(uri: string): ClashProxy | null {
   return proxy;
 }
 
-export function parseProxies(uris: string[]): ClashProxy[] {
+export function parseProxies(
+  groups: { prefix: string; uris: string[] }[],
+): ClashProxy[] {
   const usedNames = new Map<string, number>();
   const proxies: ClashProxy[] = [];
 
-  for (const uri of uris) {
-    const proxy = parseVlessUri(uri);
-    if (!proxy) continue;
+  for (const { prefix, uris } of groups) {
+    for (const uri of uris) {
+      const proxy = parseVlessUri(uri);
+      if (!proxy) continue;
 
-    const count = usedNames.get(proxy.name) ?? 0;
-    usedNames.set(proxy.name, count + 1);
-    if (count > 0) {
-      proxy.name = `${proxy.name} #${count + 1}`;
+      proxy.name = prefix ? `[${prefix}] ${proxy.name}` : proxy.name;
+
+      const count = usedNames.get(proxy.name) ?? 0;
+      usedNames.set(proxy.name, count + 1);
+      if (count > 0) {
+        proxy.name = `${proxy.name} #${count + 1}`;
+      }
+
+      proxies.push(proxy);
     }
-
-    proxies.push(proxy);
   }
 
   return proxies;

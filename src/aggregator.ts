@@ -31,11 +31,11 @@ function safeDecodeURIComponent(str: string): string {
   }
 }
 
-export function encodeNodes(lists: string[][], filter?: string): string {
+export function filterNodes(lists: string[][], filter?: string): string[] {
   let nodes = Array.from(new Set(lists.flat()));
   if (filter) {
     const regex = new RegExp(filter);
     nodes = nodes.filter((node) => regex.test(safeDecodeURIComponent(node)));
   }
-  return Buffer.from(nodes.join("\n"), "utf8").toString("base64");
+  return nodes;
 }

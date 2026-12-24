@@ -1,5 +1,8 @@
-import { encodeNodes, fetchSubscription } from "./src/aggregator";
+import { fetchSubscription, filterNodes } from "./src/aggregator";
 import { loadCache, saveCache, type CacheStore, type SubCacheItem } from "./src/cache";
+import { parseProxies } from "./src/clash/proxy";
+import { loadRulesCache, refreshRules, type RulesCache } from "./src/clash/rules";
+import { buildClashYaml } from "./src/clash/yaml";
 import { loadConfig, saveConfig, type Config, type Subscription } from "./src/config";
 import indexHtml from "./web/index.html";
 
@@ -7,6 +10,7 @@ const port = Number(process.env.PORT ?? 3000);
 const CACHE_TTL_MS = 10 * 60 * 1000;
 
 const cache: CacheStore = await loadCache();
+let rulesCache: RulesCache | null = await loadRulesCache();
 
 async function refreshOne(sub: Subscription): Promise<SubCacheItem> {
   const nodes = await fetchSubscription(sub);
@@ -19,6 +23,19 @@ async function refreshOne(sub: Subscription): Promise<SubCacheItem> {
   cache[sub.url] = item;
   await saveCache(cache);
   return item;
+}
+
+async function getOrRefreshRules(ruleUrl: string, forceRefresh: boolean): Promise<RulesCache> {
+  if (
+    !forceRefresh &&
+    rulesCache &&
+    rulesCache.url === ruleUrl &&
+    Date.now() < rulesCache.expiresAt
+  ) {
+    return rulesCache;
+  }
+  rulesCache = await refreshRules(ruleUrl);
+  return rulesCache;
 }
 
 function pruneCache(subs: Subscription[]): void {
@@ -41,6 +58,16 @@ function buildListResponse(config: Config) {
     subscriptions,
     filter: config.filter ?? "",
     lastUpdatedAt: updatedTimes.at(-1) ?? null,
+  };
+}
+
+function buildRulesResponse(config: Config) {
+  const matched = rulesCache && rulesCache.url === config.ruleUrl ? rulesCache : null;
+  return {
+    ruleUrl: config.ruleUrl ?? "",
+    updatedAt: matched?.updatedAt ?? null,
+    groupCount: matched?.groups.length ?? 0,
+    ruleCount: matched?.rules.length ?? 0,
   };
 }
 
@@ -83,9 +110,23 @@ const server = Bun.serve({
             return item.nodes;
           }),
         );
-        const encoded = encodeNodes(lists, config.filter);
-        return new Response(encoded, {
-          headers: { "content-type": "text/plain; charset=utf-8" },
+
+        const seen = new Set<string>();
+        const grouped = config.subscriptions.map((sub, idx) => {
+          const filtered = filterNodes([lists[idx] ?? []], config.filter).filter((u) => {
+            if (seen.has(u)) return false;
+            seen.add(u);
+            return true;
+          });
+          return { prefix: sub.name, uris: filtered };
+        });
+        const proxies = parseProxies(grouped);
+        const rules = config.ruleUrl
+          ? await getOrRefreshRules(config.ruleUrl, forceRefresh)
+          : null;
+        const yaml = buildClashYaml(proxies, rules?.groups ?? [], rules?.rules ?? []);
+        return new Response(yaml, {
+          headers: { "content-type": "text/yaml; charset=utf-8" },
         });
       } catch (err) {
         console.error("[sub-ok] failed to build subscription:", err);
@@ -172,6 +213,46 @@ const server = Bun.serve({
       } catch (err) {
         console.error("[sub-ok] failed to refresh subscriptions:", err);
         return Response.json({ error: "Failed to refresh subscriptions" }, { status: 500 });
+      }
+    }
+
+    if (url.pathname === "/api/rules" && req.method === "GET") {
+      try {
+        const config = await loadConfig();
+        return Response.json(buildRulesResponse(config));
+      } catch (err) {
+        console.error("[sub-ok] failed to load rules:", err);
+        return Response.json({ error: "Failed to load rules" }, { status: 500 });
+      }
+    }
+
+    if (url.pathname === "/api/rules" && req.method === "PUT") {
+      try {
+        const body = (await req.json()) as Record<string, unknown>;
+        if (typeof body?.ruleUrl !== "string") {
+          return Response.json({ error: "Invalid ruleUrl" }, { status: 400 });
+        }
+        const config = await loadConfig();
+        config.ruleUrl = body.ruleUrl.trim() || undefined;
+        await saveConfig(config);
+        return Response.json(buildRulesResponse(config));
+      } catch (err) {
+        console.error("[sub-ok] failed to save ruleUrl:", err);
+        return Response.json({ error: "Failed to save ruleUrl" }, { status: 500 });
+      }
+    }
+
+    if (url.pathname === "/api/rules/refresh" && req.method === "POST") {
+      try {
+        const config = await loadConfig();
+        if (!config.ruleUrl) {
+          return Response.json({ error: "ruleUrl is not configured" }, { status: 400 });
+        }
+        await getOrRefreshRules(config.ruleUrl, true);
+        return Response.json(buildRulesResponse(config));
+      } catch (err) {
+        console.error("[sub-ok] failed to refresh rules:", err);
+        return Response.json({ error: "Failed to refresh rules" }, { status: 500 });
       }
     }
 
