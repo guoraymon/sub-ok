@@ -8,6 +8,8 @@ export interface ClashProxy {
   network?: string;
   tls?: boolean;
   servername?: string;
+  "skip-cert-verify"?: boolean;
+  alpn?: string[];
   "client-fingerprint"?: string;
   flow?: string;
   "reality-opts"?: {
@@ -41,7 +43,7 @@ export function parseVlessUri(uri: string): ClashProxy | null {
     return null;
   }
 
-  const server = parsed.hostname;
+  const server = parsed.hostname.replace(/^\[|\]$/g, "");
   const port = Number(parsed.port);
   const uuid = parsed.username;
   if (!server || !port || !uuid) return null;
@@ -56,6 +58,8 @@ export function parseVlessUri(uri: string): ClashProxy | null {
   const flow = params.get("flow") || "";
   const pbk = params.get("pbk") || "";
   const sid = params.get("sid") || "";
+  const allowInsecure = params.get("allowInsecure") ?? params.get("insecure") ?? "";
+  const alpnRaw = params.get("alpn") || "";
 
   const proxy: ClashProxy = {
     name,
@@ -71,6 +75,16 @@ export function parseVlessUri(uri: string): ClashProxy | null {
     proxy.tls = true;
     if (sni) proxy.servername = sni;
     if (fp) proxy["client-fingerprint"] = fp;
+    if (allowInsecure === "1" || allowInsecure.toLowerCase() === "true") {
+      proxy["skip-cert-verify"] = true;
+    }
+    const alpn = alpnRaw
+      .split(",")
+      .map((s) => s.trim())
+      .filter(Boolean);
+    if (alpn.length > 0) {
+      proxy.alpn = alpn;
+    }
   }
 
   if (flow) {
@@ -106,7 +120,7 @@ export function parseVlessUri(uri: string): ClashProxy | null {
 export function parseProxies(
   groups: { prefix: string; uris: string[] }[],
 ): ClashProxy[] {
-  const usedNames = new Map<string, number>();
+  const usedNames = new Set<string>();
   const proxies: ClashProxy[] = [];
 
   for (const { prefix, uris } of groups) {
@@ -114,13 +128,15 @@ export function parseProxies(
       const proxy = parseVlessUri(uri);
       if (!proxy) continue;
 
-      proxy.name = prefix ? `[${prefix}] ${proxy.name}` : proxy.name;
-
-      const count = usedNames.get(proxy.name) ?? 0;
-      usedNames.set(proxy.name, count + 1);
-      if (count > 0) {
-        proxy.name = `${proxy.name} #${count + 1}`;
+      const baseName = prefix ? `[${prefix}] ${proxy.name}` : proxy.name;
+      let finalName = baseName;
+      let suffix = 2;
+      while (usedNames.has(finalName)) {
+        finalName = `${baseName} #${suffix}`;
+        suffix += 1;
       }
+      usedNames.add(finalName);
+      proxy.name = finalName;
 
       proxies.push(proxy);
     }
