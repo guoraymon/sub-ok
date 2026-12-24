@@ -57,20 +57,3 @@ export async function fetchSubscription(
     return { nodes: [], error };
   }
 }
-
-function safeDecodeURIComponent(str: string): string {
-  try {
-    return decodeURIComponent(str);
-  } catch {
-    return str;
-  }
-}
-
-export function filterNodes(lists: string[][], filter?: string): string[] {
-  let nodes = Array.from(new Set(lists.flat()));
-  if (filter) {
-    const regex = new RegExp(filter);
-    nodes = nodes.filter((node) => regex.test(safeDecodeURIComponent(node)));
-  }
-  return nodes;
-}
