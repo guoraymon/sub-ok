@@ -13,12 +13,14 @@ const cache: CacheStore = await loadCache();
 let rulesCache: RulesCache | null = await loadRulesCache();
 
 async function refreshOne(sub: Subscription): Promise<SubCacheItem> {
-  const nodes = await fetchSubscription(sub);
+  const result = await fetchSubscription(sub);
   const now = Date.now();
+  const prev = cache[sub.url];
   const item: SubCacheItem = {
-    nodes,
+    nodes: result.error ? (prev?.nodes ?? []) : result.nodes,
     updatedAt: new Date(now).toISOString(),
     expiresAt: now + CACHE_TTL_MS,
+    ...(result.error ? { error: result.error } : {}),
   };
   cache[sub.url] = item;
   await saveCache(cache);
@@ -46,10 +48,15 @@ function pruneCache(subs: Subscription[]): void {
 }
 
 function buildListResponse(config: Config) {
-  const subscriptions = config.subscriptions.map((sub) => ({
-    ...sub,
-    updatedAt: cache[sub.url]?.updatedAt ?? null,
-  }));
+  const subscriptions = config.subscriptions.map((sub) => {
+    const cached = cache[sub.url];
+    return {
+      ...sub,
+      updatedAt: cached?.updatedAt ?? null,
+      nodeCount: cached?.nodes.length ?? 0,
+      error: cached?.error ?? null,
+    };
+  });
   const updatedTimes = subscriptions
     .map((s) => s.updatedAt)
     .filter((t): t is string => t !== null)

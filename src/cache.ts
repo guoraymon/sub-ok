@@ -2,6 +2,7 @@ export interface SubCacheItem {
   nodes: string[];
   updatedAt: string;
   expiresAt: number;
+  error?: string;
 }
 
 export type CacheStore = Record<string, SubCacheItem>;

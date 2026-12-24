@@ -1,25 +1,38 @@
 import type { Subscription } from "./config";
 
+export interface FetchSubResult {
+  nodes: string[];
+  error?: string;
+}
+
 export async function fetchSubscription(
   sub: Subscription,
-  timeoutMs = 10000,
-): Promise<string[]> {
+  timeoutMs = 30000,
+): Promise<FetchSubResult> {
   try {
     const res = await fetch(sub.url, {
       signal: AbortSignal.timeout(timeoutMs),
     });
     if (!res.ok) {
-      console.warn(`[sub-ok] failed to fetch "${sub.name}": HTTP ${res.status}`);
-      return [];
+      const error = `HTTP ${res.status}`;
+      console.warn(`[sub-ok] failed to fetch "${sub.name}": ${error}`);
+      return { nodes: [], error };
     }
     const decoded = Buffer.from((await res.text()).trim(), "base64").toString("utf8");
-    return decoded
+    const nodes = decoded
       .split(/\r?\n/)
       .map((line) => line.trim())
       .filter(Boolean);
+    return { nodes };
   } catch (err) {
-    console.warn(`[sub-ok] error fetching "${sub.name}":`, err);
-    return [];
+    const isTimeout = err instanceof Error && err.name === "TimeoutError";
+    const error = isTimeout
+      ? `超时 (${timeoutMs / 1000}s)`
+      : err instanceof Error
+        ? err.message
+        : String(err);
+    console.warn(`[sub-ok] error fetching "${sub.name}": ${error}`);
+    return { nodes: [], error };
   }
 }
 

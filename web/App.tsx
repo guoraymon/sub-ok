@@ -17,6 +17,8 @@ interface Subscription {
   name: string;
   url: string;
   updatedAt: string | null;
+  nodeCount: number;
+  error: string | null;
 }
 
 interface SubscriptionsResponse {
@@ -282,10 +284,11 @@ export function App() {
             <Table>
               <TableHeader>
                 <TableRow>
-                  <TableHead className="w-36">名称</TableHead>
+                  <TableHead className="w-32">名称</TableHead>
                   <TableHead>订阅地址</TableHead>
-                  <TableHead className="w-44">更新时间</TableHead>
-                  <TableHead className="w-32 text-right">操作</TableHead>
+                  <TableHead className="w-36">节点 / 状态</TableHead>
+                  <TableHead className="w-40">更新时间</TableHead>
+                  <TableHead className="w-28 text-right">操作</TableHead>
                 </TableRow>
               </TableHeader>
               <TableBody>
@@ -294,8 +297,20 @@ export function App() {
                   return (
                     <TableRow key={`${sub.name}-${idx}`}>
                       <TableCell className="font-medium">{sub.name}</TableCell>
-                      <TableCell className="max-w-sm truncate font-mono text-xs text-muted-foreground">
+                      <TableCell className="max-w-xs truncate font-mono text-xs text-muted-foreground">
                         {sub.url}
+                      </TableCell>
+                      <TableCell className="text-xs">
+                        {sub.error ? (
+                          <span className="text-destructive" title={sub.error}>
+                            失败：{sub.error}
+                            {sub.nodeCount > 0 ? `（保留 ${sub.nodeCount}）` : ""}
+                          </span>
+                        ) : sub.updatedAt ? (
+                          <span className="text-foreground">{sub.nodeCount} 个节点</span>
+                        ) : (
+                          <span className="text-muted-foreground">-</span>
+                        )}
                       </TableCell>
                       <TableCell className="whitespace-nowrap text-xs text-muted-foreground">
                         {formatTime(sub.updatedAt)}
