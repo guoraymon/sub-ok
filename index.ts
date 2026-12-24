@@ -120,6 +120,85 @@ function isAuthorized(req: Request, url: URL, password: string | undefined, allo
   return false;
 }
 
+async function readPasswordFromTty(promptText: string): Promise<string> {
+  process.stdout.write(promptText);
+  return new Promise((resolve, reject) => {
+    const stdin = process.stdin;
+    const wasRaw = stdin.isRaw;
+    stdin.setRawMode(true);
+    stdin.resume();
+
+    let value = "";
+    const onData = (chunk: Buffer) => {
+      const str = chunk.toString("utf8");
+      for (const ch of str) {
+        if (ch === "\u0003") {
+          // Ctrl+C
+          cleanup();
+          process.stdout.write("\n");
+          process.exit(130);
+        } else if (ch === "\r" || ch === "\n") {
+          cleanup();
+          process.stdout.write("\n");
+          resolve(value);
+          return;
+        } else if (ch === "\u007f" || ch === "\b") {
+          if (value.length > 0) value = value.slice(0, -1);
+        } else if (ch >= " ") {
+          value += ch;
+        }
+      }
+    };
+
+    const onError = (err: Error) => {
+      cleanup();
+      reject(err);
+    };
+
+    const cleanup = () => {
+      stdin.off("data", onData);
+      stdin.off("error", onError);
+      stdin.setRawMode(Boolean(wasRaw));
+      stdin.pause();
+    };
+
+    stdin.on("data", onData);
+    stdin.on("error", onError);
+  });
+}
+
+async function ensureStartupPassword(): Promise<void> {
+  const config = await loadConfig();
+  if (getPassword(config)) return;
+
+  if (!process.stdin.isTTY) {
+    console.error(
+      "[sub-ok] 未检测到访问密码。请通过环境变量 SUB_OK_PASSWORD 设置，或在交互式终端中启动以通过命令行设置密码。",
+    );
+    process.exit(1);
+  }
+
+  console.log("[sub-ok] 首次启动未设置访问密码，请通过命令行设置管理面板密码：");
+  while (true) {
+    const first = (await readPasswordFromTty("请输入访问密码: ")).trim();
+    if (!first) {
+      console.error("密码不能为空，请重新输入。");
+      continue;
+    }
+    const second = (await readPasswordFromTty("请再次输入确认密码: ")).trim();
+    if (first !== second) {
+      console.error("两次输入的密码不一致，请重新输入。");
+      continue;
+    }
+    config.password = first;
+    await saveConfig(config);
+    console.log("[sub-ok] 访问密码已保存到 config.json。");
+    return;
+  }
+}
+
+await ensureStartupPassword();
+
 const cache: CacheStore = await loadCache();
 const rulesCache: RulesCacheStore = await loadRulesCache();
 const inflightSubs = new Map<string, Promise<SubCacheItem>>();

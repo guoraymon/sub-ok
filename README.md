@@ -28,7 +28,7 @@ bun run start
 ## 环境变量
 
 - `PORT`：服务监听端口（默认 `3000`）
-- `SUB_OK_PASSWORD`：管理面板访问密码（优先级高于 `config.json` 中的 `password`）
+- `SUB_OK_PASSWORD`：管理面板访问密码（优先级高于 `config.json` 中的 `password`）。若未通过环境变量或 `config.json` 配置密码，交互式终端启动时会提示通过命令行设置并保存到 `config.json`；非交互式环境下会直接拒绝启动。
 
 ## 开发与测试
 
