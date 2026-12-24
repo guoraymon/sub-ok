@@ -555,47 +555,7 @@ export function App() {
               <TableBody>
                 {subscriptions.map((sub, idx) => {
                   const isRefreshing = refreshingAll || refreshingIndex === idx;
-                  if (!authChecked) {
-    return (
-      <main className="flex min-h-screen items-center justify-center p-6">
-        <p className="text-sm text-muted-foreground">加载中...</p>
-      </main>
-    );
-  }
-
-  if (authRequired && !authenticated) {
-    return (
-      <main className="flex min-h-screen items-center justify-center p-6">
-        <Card className="w-full max-w-sm">
-          <CardHeader>
-            <CardTitle className="flex items-center gap-2">
-              <Lock className="h-4 w-4" />
-              sub-ok 访问验证
-            </CardTitle>
-            <CardDescription>请输入访问密码以进入管理面板</CardDescription>
-          </CardHeader>
-          <CardContent>
-            <form onSubmit={handleLogin} className="space-y-4">
-              <Input
-                type="password"
-                placeholder="输入访问密码"
-                value={loginPassword}
-                onChange={(e) => setLoginPassword(e.target.value)}
-                autoFocus
-                required
-              />
-              {loginError && <p className="text-xs text-destructive">{loginError}</p>}
-              <Button type="submit" className="w-full" disabled={loggingIn}>
-                {loggingIn ? "验证中..." : "登录"}
-              </Button>
-            </form>
-          </CardContent>
-        </Card>
-      </main>
-    );
-  }
-
-  return (
+                  return (
                     <TableRow key={`${sub.name}-${idx}`}>
                       <TableCell className="font-medium">{sub.name}</TableCell>
                       <TableCell className="max-w-xs truncate font-mono text-xs text-muted-foreground">
@@ -751,47 +711,7 @@ export function App() {
                 {rules.map((rule, idx) => {
                   const isActive = rule.url === activeRuleUrl;
                   const isRefreshing = refreshingRuleIndex === idx;
-                  if (!authChecked) {
-    return (
-      <main className="flex min-h-screen items-center justify-center p-6">
-        <p className="text-sm text-muted-foreground">加载中...</p>
-      </main>
-    );
-  }
-
-  if (authRequired && !authenticated) {
-    return (
-      <main className="flex min-h-screen items-center justify-center p-6">
-        <Card className="w-full max-w-sm">
-          <CardHeader>
-            <CardTitle className="flex items-center gap-2">
-              <Lock className="h-4 w-4" />
-              sub-ok 访问验证
-            </CardTitle>
-            <CardDescription>请输入访问密码以进入管理面板</CardDescription>
-          </CardHeader>
-          <CardContent>
-            <form onSubmit={handleLogin} className="space-y-4">
-              <Input
-                type="password"
-                placeholder="输入访问密码"
-                value={loginPassword}
-                onChange={(e) => setLoginPassword(e.target.value)}
-                autoFocus
-                required
-              />
-              {loginError && <p className="text-xs text-destructive">{loginError}</p>}
-              <Button type="submit" className="w-full" disabled={loggingIn}>
-                {loggingIn ? "验证中..." : "登录"}
-              </Button>
-            </form>
-          </CardContent>
-        </Card>
-      </main>
-    );
-  }
-
-  return (
+                  return (
                     <TableRow key={`${rule.name}-${idx}`}>
                       <TableCell>
                         <input
