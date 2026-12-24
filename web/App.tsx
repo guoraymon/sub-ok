@@ -87,13 +87,17 @@ export function App() {
   const [error, setError] = useState<string | null>(null);
 
   const [filter, setFilter] = useState("");
+  const [savedFilter, setSavedFilter] = useState("");
   const [allNodeNames, setAllNodeNames] = useState<string[]>([]);
   const [savingFilter, setSavingFilter] = useState(false);
+  const [filterSavedHint, setFilterSavedHint] = useState(false);
 
   const [rules, setRules] = useState<RuleItem[]>([]);
   const [activeRuleUrl, setActiveRuleUrl] = useState("");
   const [customRulesText, setCustomRulesText] = useState("");
+  const [savedCustomRulesText, setSavedCustomRulesText] = useState("");
   const [savingCustomRules, setSavingCustomRules] = useState(false);
+  const [customRulesSavedHint, setCustomRulesSavedHint] = useState(false);
   const [refreshingRuleIndex, setRefreshingRuleIndex] = useState<number | null>(null);
 
   const [dialogOpen, setDialogOpen] = useState(false);
@@ -102,6 +106,7 @@ export function App() {
   const [url, setUrl] = useState("");
   const [cacheTtlMin, setCacheTtlMin] = useState("10");
   const [saving, setSaving] = useState(false);
+  const [dialogError, setDialogError] = useState<string | null>(null);
 
   const [ruleDialogOpen, setRuleDialogOpen] = useState(false);
   const [editingRuleIndex, setEditingRuleIndex] = useState<number | null>(null);
@@ -109,6 +114,7 @@ export function App() {
   const [ruleUrlInput, setRuleUrlInput] = useState("");
   const [ruleTtlHours, setRuleTtlHours] = useState("24");
   const [savingRule, setSavingRule] = useState(false);
+  const [ruleDialogError, setRuleDialogError] = useState<string | null>(null);
 
   const subUrl = subToken
     ? `${window.location.origin}/sub?token=${encodeURIComponent(subToken)}`
@@ -126,6 +132,7 @@ export function App() {
 
   const applyResponse = (data: SubscriptionsResponse, syncFilter = false) => {
     setSubscriptions(data.subscriptions);
+    setSavedFilter(data.filter);
     if (syncFilter) {
       setFilter(data.filter);
     }
@@ -134,10 +141,14 @@ export function App() {
     setSubToken(data.subToken ?? "");
   };
 
-  const applyRulesResponse = (data: RulesResponse) => {
+  const applyRulesResponse = (data: RulesResponse, syncCustomRules = true) => {
     setRules(data.rules);
     setActiveRuleUrl(data.activeRuleUrl);
-    setCustomRulesText(data.customRules.join("\n"));
+    const joined = data.customRules.join("\n");
+    setSavedCustomRulesText(joined);
+    if (syncCustomRules) {
+      setCustomRulesText(joined);
+    }
   };
 
   const fetchAll = useCallback(async () => {
@@ -278,13 +289,28 @@ export function App() {
       if (res.status === 401) return;
       const data = (await res.json()) as { filter?: string; error?: string };
       if (!res.ok) throw new Error(data.error ?? `HTTP ${res.status}`);
-      setFilter(data.filter ?? "");
+      const nextFilter = data.filter ?? "";
+      setFilter(nextFilter);
+      setSavedFilter(nextFilter);
+      setFilterSavedHint(true);
     } catch (err) {
       setError(err instanceof Error ? err.message : "保存过滤规则失败");
     } finally {
       setSavingFilter(false);
     }
   };
+
+  useEffect(() => {
+    if (!filterSavedHint) return;
+    const timer = setTimeout(() => setFilterSavedHint(false), 2000);
+    return () => clearTimeout(timer);
+  }, [filterSavedHint]);
+
+  useEffect(() => {
+    if (!customRulesSavedHint) return;
+    const timer = setTimeout(() => setCustomRulesSavedHint(false), 2000);
+    return () => clearTimeout(timer);
+  }, [customRulesSavedHint]);
 
   const handleSelectActiveRule = async (targetUrl: string) => {
     setError(null);
@@ -296,7 +322,7 @@ export function App() {
       });
       if (res.status === 401) return;
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      applyRulesResponse((await res.json()) as RulesResponse);
+      applyRulesResponse((await res.json()) as RulesResponse, false);
     } catch (err) {
       setError(err instanceof Error ? err.message : "切换分流规则失败");
     }
@@ -309,7 +335,7 @@ export function App() {
       const res = await apiFetch(`/api/rules/${idx}/refresh`, { method: "POST" });
       if (res.status === 401) return;
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      applyRulesResponse((await res.json()) as RulesResponse);
+      applyRulesResponse((await res.json()) as RulesResponse, false);
     } catch (err) {
       setError(err instanceof Error ? err.message : "更新分流规则失败");
     } finally {
@@ -322,6 +348,7 @@ export function App() {
     setRuleName("");
     setRuleUrlInput("");
     setRuleTtlHours("24");
+    setRuleDialogError(null);
     setRuleDialogOpen(true);
   };
 
@@ -330,6 +357,7 @@ export function App() {
     setRuleName(rule.name);
     setRuleUrlInput(rule.url);
     setRuleTtlHours(String(rule.cacheTtlHours));
+    setRuleDialogError(null);
     setRuleDialogOpen(true);
   };
 
@@ -337,8 +365,12 @@ export function App() {
     e.preventDefault();
     if (!ruleName.trim() || !ruleUrlInput.trim()) return;
 
+    const trimmedUrl = ruleUrlInput.trim();
+    const prevUrl = editingRuleIndex !== null ? rules[editingRuleIndex]?.url : null;
+    const shouldAutoRefresh = editingRuleIndex === null || prevUrl !== trimmedUrl;
+
     setSavingRule(true);
-    setError(null);
+    setRuleDialogError(null);
     try {
       const endpoint =
         editingRuleIndex === null ? "/api/rules" : `/api/rules/${editingRuleIndex}`;
@@ -348,17 +380,23 @@ export function App() {
         headers: { "content-type": "application/json" },
         body: JSON.stringify({
           name: ruleName.trim(),
-          url: ruleUrlInput.trim(),
+          url: trimmedUrl,
           cacheTtlHours: Number(ruleTtlHours),
         }),
       });
       if (res.status === 401) return;
       const data = (await res.json()) as RulesResponse & { error?: string };
       if (!res.ok) throw new Error(data.error ?? `HTTP ${res.status}`);
-      applyRulesResponse(data);
+      applyRulesResponse(data, false);
       setRuleDialogOpen(false);
+      if (shouldAutoRefresh) {
+        const targetIdx = editingRuleIndex ?? data.rules.length - 1;
+        if (targetIdx >= 0 && targetIdx < data.rules.length) {
+          void handleRefreshRule(targetIdx);
+        }
+      }
     } catch (err) {
-      setError(err instanceof Error ? err.message : "保存分流规则失败");
+      setRuleDialogError(err instanceof Error ? err.message : "保存分流规则失败");
     } finally {
       setSavingRule(false);
     }
@@ -372,7 +410,7 @@ export function App() {
       const res = await apiFetch(`/api/rules/${idx}`, { method: "DELETE" });
       if (res.status === 401) return;
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      applyRulesResponse((await res.json()) as RulesResponse);
+      applyRulesResponse((await res.json()) as RulesResponse, false);
     } catch (err) {
       setError(err instanceof Error ? err.message : "删除分流规则失败");
     }
@@ -393,8 +431,10 @@ export function App() {
         body: JSON.stringify({ customRules: lines }),
       });
       if (res.status === 401) return;
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      applyRulesResponse((await res.json()) as RulesResponse);
+      const data = (await res.json()) as RulesResponse & { error?: string };
+      if (!res.ok) throw new Error(data.error ?? `HTTP ${res.status}`);
+      applyRulesResponse(data, true);
+      setCustomRulesSavedHint(true);
     } catch (err) {
       setError(err instanceof Error ? err.message : "保存自定义规则失败");
     } finally {
@@ -407,6 +447,7 @@ export function App() {
     setName("");
     setUrl("");
     setCacheTtlMin("10");
+    setDialogError(null);
     setDialogOpen(true);
   };
 
@@ -415,6 +456,7 @@ export function App() {
     setName(sub.name);
     setUrl(sub.url);
     setCacheTtlMin(String(sub.cacheTtlMin));
+    setDialogError(null);
     setDialogOpen(true);
   };
 
@@ -422,8 +464,12 @@ export function App() {
     e.preventDefault();
     if (!name.trim() || !url.trim()) return;
 
+    const trimmedUrl = url.trim();
+    const prevUrl = editingIndex !== null ? subscriptions[editingIndex]?.url : null;
+    const shouldAutoRefresh = editingIndex === null || prevUrl !== trimmedUrl;
+
     setSaving(true);
-    setError(null);
+    setDialogError(null);
     try {
       const endpoint =
         editingIndex === null ? "/api/subscriptions" : `/api/subscriptions/${editingIndex}`;
@@ -433,7 +479,7 @@ export function App() {
         headers: { "content-type": "application/json" },
         body: JSON.stringify({
           name: name.trim(),
-          url: url.trim(),
+          url: trimmedUrl,
           cacheTtlMin: Number(cacheTtlMin),
         }),
       });
@@ -442,8 +488,14 @@ export function App() {
       if (!res.ok) throw new Error(data.error ?? `HTTP ${res.status}`);
       applyResponse(data);
       setDialogOpen(false);
+      if (shouldAutoRefresh) {
+        const targetIdx = editingIndex ?? data.subscriptions.length - 1;
+        if (targetIdx >= 0 && targetIdx < data.subscriptions.length) {
+          void handleRefreshOne(targetIdx);
+        }
+      }
     } catch (err) {
-      setError(err instanceof Error ? err.message : "保存失败");
+      setDialogError(err instanceof Error ? err.message : "保存失败");
     } finally {
       setSaving(false);
     }
@@ -462,6 +514,17 @@ export function App() {
       setError(err instanceof Error ? err.message : "删除失败");
     }
   };
+
+  const filterDirty = filter.trim() !== savedFilter;
+
+  const normalizeCustomRules = (raw: string) =>
+    raw
+      .split(/\r?\n/)
+      .map((line) => line.trim())
+      .filter((line) => line && !line.startsWith("#"))
+      .join("\n");
+  const customRulesDirty =
+    normalizeCustomRules(customRulesText) !== normalizeCustomRules(savedCustomRulesText);
 
   const filterPreview = (() => {
     const pattern = filter.trim();
@@ -665,22 +728,48 @@ export function App() {
 
       <Card>
         <CardHeader>
-          <CardTitle>节点过滤</CardTitle>
-          <CardDescription>
-            输入正则表达式实时预览保留与过滤掉的节点（如{" "}
-            <code className="rounded bg-muted px-1 py-0.5 text-xs">日本|香港</code>
-            ），留空表示不过滤
-          </CardDescription>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <CardTitle className="flex items-center gap-2">
+                节点过滤
+                {filterDirty && (
+                  <span className="rounded bg-amber-500/15 px-2 py-0.5 text-xs font-normal text-amber-700 dark:text-amber-400">
+                    未保存（仅预览）
+                  </span>
+                )}
+              </CardTitle>
+              <CardDescription className="mt-1">
+                输入正则表达式实时预览保留与过滤掉的节点（如{" "}
+                <code className="rounded bg-muted px-1 py-0.5 text-xs">日本|香港</code>
+                ），留空表示不过滤
+              </CardDescription>
+            </div>
+          </div>
         </CardHeader>
         <CardContent className="space-y-4">
-          <form onSubmit={handleSaveFilter} className="flex gap-2">
+          <form onSubmit={handleSaveFilter} className="flex items-center gap-2">
             <Input
               placeholder="输入正则表达式，留空表示不过滤"
               value={filter}
-              onChange={(e) => setFilter(e.target.value)}
+              onChange={(e) => {
+                setFilter(e.target.value);
+                if (filterSavedHint) setFilterSavedHint(false);
+              }}
             />
-            <Button type="submit" disabled={savingFilter || filterPreview.invalid}>
-              {savingFilter ? "保存中..." : "保存"}
+            <Button
+              type="submit"
+              disabled={savingFilter || filterPreview.invalid || !filterDirty}
+            >
+              {savingFilter ? (
+                "保存中..."
+              ) : filterSavedHint && !filterDirty ? (
+                <>
+                  <Check className="h-4 w-4" />
+                  已保存
+                </>
+              ) : (
+                "保存"
+              )}
             </Button>
           </form>
 
@@ -821,12 +910,30 @@ export function App() {
           )}
 
           <form onSubmit={handleSaveCustomRules} className="space-y-2 border-t pt-4">
-            <div className="flex items-center justify-between gap-2">
-              <label className="text-sm font-medium" htmlFor="custom-rules">
-                自定义补充规则（优先于远程分流规则匹配，每行一条）
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <label className="flex items-center gap-2 text-sm font-medium" htmlFor="custom-rules">
+                <span>自定义补充规则（优先于远程分流规则匹配，每行一条）</span>
+                {customRulesDirty && (
+                  <span className="rounded bg-amber-500/15 px-2 py-0.5 text-xs font-normal text-amber-700 dark:text-amber-400">
+                    未保存更改
+                  </span>
+                )}
               </label>
-              <Button type="submit" size="sm" disabled={savingCustomRules}>
-                {savingCustomRules ? "保存中..." : "保存自定义规则"}
+              <Button
+                type="submit"
+                size="sm"
+                disabled={savingCustomRules || !customRulesDirty}
+              >
+                {savingCustomRules ? (
+                  "保存中..."
+                ) : customRulesSavedHint && !customRulesDirty ? (
+                  <>
+                    <Check className="h-4 w-4" />
+                    已保存
+                  </>
+                ) : (
+                  "保存自定义规则"
+                )}
               </Button>
             </div>
             <textarea
@@ -834,19 +941,33 @@ export function App() {
               rows={4}
               placeholder={"DOMAIN-SUFFIX,openai.com,🚀 节点选择\nDOMAIN-SUFFIX,example.com,DIRECT"}
               value={customRulesText}
-              onChange={(e) => setCustomRulesText(e.target.value)}
+              onChange={(e) => {
+                setCustomRulesText(e.target.value);
+                if (customRulesSavedHint) setCustomRulesSavedHint(false);
+              }}
               className="flex w-full rounded-md border border-input bg-transparent px-3 py-2 font-mono text-xs shadow-xs placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
             />
           </form>
         </CardContent>
       </Card>
 
-      <Dialog open={dialogOpen} onOpenChange={setDialogOpen}>
+      <Dialog
+        open={dialogOpen}
+        onOpenChange={(open) => {
+          setDialogOpen(open);
+          if (!open) setDialogError(null);
+        }}
+      >
         <form onSubmit={handleSave}>
           <DialogHeader>
             <DialogTitle>{editingIndex === null ? "新增订阅" : "编辑订阅"}</DialogTitle>
           </DialogHeader>
           <div className="space-y-4">
+            {dialogError && (
+              <div className="rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-xs text-destructive">
+                {dialogError}
+              </div>
+            )}
             <div className="space-y-1.5">
               <label className="text-sm font-medium" htmlFor="sub-name">
                 名称
@@ -897,12 +1018,23 @@ export function App() {
         </form>
       </Dialog>
 
-      <Dialog open={ruleDialogOpen} onOpenChange={setRuleDialogOpen}>
+      <Dialog
+        open={ruleDialogOpen}
+        onOpenChange={(open) => {
+          setRuleDialogOpen(open);
+          if (!open) setRuleDialogError(null);
+        }}
+      >
         <form onSubmit={handleSaveRule}>
           <DialogHeader>
             <DialogTitle>{editingRuleIndex === null ? "新增分流规则" : "编辑分流规则"}</DialogTitle>
           </DialogHeader>
           <div className="space-y-4">
+            {ruleDialogError && (
+              <div className="rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-xs text-destructive">
+                {ruleDialogError}
+              </div>
+            )}
             <div className="space-y-1.5">
               <label className="text-sm font-medium" htmlFor="rule-name">
                 名称
