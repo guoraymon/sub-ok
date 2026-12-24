@@ -1,9 +1,21 @@
-import { fetchSubscription, filterNodes } from "./src/aggregator";
+import { fetchSubscription } from "./src/aggregator";
 import { loadCache, saveCache, type CacheStore, type SubCacheItem } from "./src/cache";
 import { parseProxies } from "./src/clash/proxy";
-import { loadRulesCache, refreshRules, type RulesCache } from "./src/clash/rules";
+import {
+  fetchRules,
+  loadRulesCache,
+  saveRulesCache,
+  type RulesCache,
+  type RulesCacheStore,
+} from "./src/clash/rules";
 import { buildClashYaml } from "./src/clash/yaml";
-import { loadConfig, saveConfig, type Config, type Subscription } from "./src/config";
+import {
+  loadConfig,
+  saveConfig,
+  type Config,
+  type RuleConfig,
+  type Subscription,
+} from "./src/config";
 import indexHtml from "./web/index.html";
 
 const port = Number(process.env.PORT ?? 3000);
@@ -11,12 +23,20 @@ const DEFAULT_SUB_TTL_MIN = 10;
 const DEFAULT_RULE_TTL_HOURS = 24;
 
 const cache: CacheStore = await loadCache();
-let rulesCache: RulesCache | null = await loadRulesCache();
+const rulesCache: RulesCacheStore = await loadRulesCache();
 const inflightSubs = new Map<string, Promise<SubCacheItem>>();
-let inflightRules: Promise<RulesCache> | null = null;
+const inflightRules = new Map<string, Promise<RulesCache>>();
 
 function isFresh(updatedAt: string, ttlMs: number): boolean {
   return Date.now() - Date.parse(updatedAt) < ttlMs;
+}
+
+function getSubTtlMs(sub: Subscription): number {
+  return (sub.cacheTtlMin ?? DEFAULT_SUB_TTL_MIN) * 60 * 1000;
+}
+
+function getRuleTtlMs(rule: RuleConfig): number {
+  return (rule.cacheTtlHours ?? DEFAULT_RULE_TTL_HOURS) * 60 * 60 * 1000;
 }
 
 function refreshOne(sub: Subscription, ttlMs: number): Promise<SubCacheItem> {
@@ -44,38 +64,38 @@ function refreshOne(sub: Subscription, ttlMs: number): Promise<SubCacheItem> {
   return task;
 }
 
-async function getOrRefreshRules(
-  ruleUrl: string,
-  ttlMs: number,
+async function getOrRefreshRule(
+  rule: RuleConfig,
   forceRefresh: boolean,
   fallbackToStale = true,
 ): Promise<RulesCache> {
-  if (
-    !forceRefresh &&
-    rulesCache &&
-    rulesCache.url === ruleUrl &&
-    isFresh(rulesCache.updatedAt, ttlMs)
-  ) {
-    return rulesCache;
+  const ttlMs = getRuleTtlMs(rule);
+  const cached = rulesCache[rule.url];
+  if (!forceRefresh && cached && isFresh(cached.updatedAt, ttlMs)) {
+    return cached;
   }
 
-  if (!inflightRules) {
-    inflightRules = refreshRules(ruleUrl)
-      .then((fresh) => {
-        rulesCache = fresh;
+  let task = inflightRules.get(rule.url);
+  if (!task) {
+    task = fetchRules(rule.url)
+      .then(async (fresh) => {
+        fresh.expiresAt = Date.now() + ttlMs;
+        rulesCache[rule.url] = fresh;
+        await saveRulesCache(rulesCache);
         return fresh;
       })
       .finally(() => {
-        inflightRules = null;
+        inflightRules.delete(rule.url);
       });
+    inflightRules.set(rule.url, task);
   }
 
   try {
-    return await inflightRules;
+    return await task;
   } catch (err) {
-    if (fallbackToStale && rulesCache && rulesCache.url === ruleUrl) {
-      console.warn("[sub-ok] failed to refresh rules, using stale cache:", err);
-      return rulesCache;
+    if (fallbackToStale && cached) {
+      console.warn(`[sub-ok] failed to refresh rule "${rule.name}", using stale cache:`, err);
+      return cached;
     }
     throw err;
   }
@@ -88,8 +108,11 @@ function pruneCache(subs: Subscription[]): void {
   }
 }
 
-function getSubTtlMs(sub: Subscription): number {
-  return (sub.cacheTtlMin ?? DEFAULT_SUB_TTL_MIN) * 60 * 1000;
+function pruneRulesCache(rules: RuleConfig[]): void {
+  const urls = new Set(rules.map((r) => r.url));
+  for (const key of Object.keys(rulesCache)) {
+    if (!urls.has(key)) delete rulesCache[key];
+  }
 }
 
 function buildListResponse(config: Config) {
@@ -127,13 +150,19 @@ function buildListResponse(config: Config) {
 }
 
 function buildRulesResponse(config: Config) {
-  const matched = rulesCache && rulesCache.url === config.ruleUrl ? rulesCache : null;
   return {
-    ruleUrl: config.ruleUrl ?? "",
-    ruleCacheTtlHours: config.ruleCacheTtlHours ?? DEFAULT_RULE_TTL_HOURS,
-    updatedAt: matched?.updatedAt ?? null,
-    groupCount: matched?.groups.length ?? 0,
-    ruleCount: matched?.rules.length ?? 0,
+    activeRuleUrl: config.activeRuleUrl ?? "",
+    customRules: config.customRules ?? [],
+    rules: config.rules.map((rule) => {
+      const cached = rulesCache[rule.url];
+      return {
+        ...rule,
+        cacheTtlHours: rule.cacheTtlHours ?? DEFAULT_RULE_TTL_HOURS,
+        updatedAt: cached?.updatedAt ?? null,
+        groupCount: cached?.groups.length ?? 0,
+        ruleCount: cached?.rules.length ?? 0,
+      };
+    }),
   };
 }
 
@@ -155,6 +184,27 @@ function parseSubscriptionBody(body: unknown): Subscription | null {
     name: trimmedName,
     url: trimmedUrl,
     ...(parsedTtl ? { cacheTtlMin: parsedTtl } : {}),
+  };
+}
+
+function parseRuleBody(body: unknown): RuleConfig | null {
+  if (!body || typeof body !== "object") return null;
+  const { name, url, cacheTtlHours } = body as Record<string, unknown>;
+  if (typeof name !== "string" || typeof url !== "string") return null;
+  const trimmedName = name.trim();
+  const trimmedUrl = url.trim();
+  if (!trimmedName || !trimmedUrl) return null;
+  const parsedTtl =
+    cacheTtlHours === undefined || cacheTtlHours === "" || cacheTtlHours === null
+      ? undefined
+      : Number(cacheTtlHours);
+  if (parsedTtl !== undefined && (!Number.isFinite(parsedTtl) || parsedTtl <= 0)) {
+    return null;
+  }
+  return {
+    name: trimmedName,
+    url: trimmedUrl,
+    ...(parsedTtl ? { cacheTtlHours: parsedTtl } : {}),
   };
 }
 
@@ -192,7 +242,6 @@ const server = Bun.serve({
       try {
         const forceRefresh = url.searchParams.get("refresh") === "1";
         const config = await loadConfig();
-        const ruleTtlMs = (config.ruleCacheTtlHours ?? DEFAULT_RULE_TTL_HOURS) * 60 * 60 * 1000;
         const lists = await Promise.all(
           config.subscriptions.map(async (sub) => {
             const subTtlMs = getSubTtlMs(sub);
@@ -206,10 +255,10 @@ const server = Bun.serve({
         );
 
         const proxies = buildProxiesFromLists(config, lists);
-        const rules = config.ruleUrl
-          ? await getOrRefreshRules(config.ruleUrl, ruleTtlMs, forceRefresh)
-          : null;
-        const yaml = buildClashYaml(proxies, rules?.groups ?? [], rules?.rules ?? []);
+        const activeRule = config.rules.find((r) => r.url === config.activeRuleUrl);
+        const rules = activeRule ? await getOrRefreshRule(activeRule, forceRefresh) : null;
+        const mergedRules = [...(config.customRules ?? []), ...(rules?.rules ?? [])];
+        const yaml = buildClashYaml(proxies, rules?.groups ?? [], mergedRules);
         return new Response(yaml, {
           headers: { "content-type": "text/yaml; charset=utf-8" },
         });
@@ -233,7 +282,7 @@ const server = Bun.serve({
       try {
         const sub = parseSubscriptionBody(await req.json());
         if (!sub) {
-          return Response.json({ error: "Invalid name or url" }, { status: 400 });
+          return Response.json({ error: "Invalid subscription payload" }, { status: 400 });
         }
         const config = await loadConfig();
         config.subscriptions.push(sub);
@@ -274,7 +323,7 @@ const server = Bun.serve({
         if (req.method === "PUT") {
           const sub = parseSubscriptionBody(await req.json());
           if (!sub) {
-            return Response.json({ error: "Invalid name or url" }, { status: 400 });
+            return Response.json({ error: "Invalid subscription payload" }, { status: 400 });
           }
           config.subscriptions[idx] = sub;
         } else {
@@ -338,41 +387,114 @@ const server = Bun.serve({
       }
     }
 
-    if (url.pathname === "/api/rules" && req.method === "PUT") {
+    if (url.pathname === "/api/rules" && req.method === "POST") {
       try {
-        const body = (await req.json()) as Record<string, unknown>;
-        if (typeof body?.ruleUrl !== "string") {
-          return Response.json({ error: "Invalid ruleUrl" }, { status: 400 });
-        }
-        const rawTtl = body.ruleCacheTtlHours;
-        const parsedTtl =
-          rawTtl === undefined || rawTtl === "" || rawTtl === null ? undefined : Number(rawTtl);
-        if (parsedTtl !== undefined && (!Number.isFinite(parsedTtl) || parsedTtl <= 0)) {
-          return Response.json({ error: "规则缓存时间必须为正数" }, { status: 400 });
+        const rule = parseRuleBody(await req.json());
+        if (!rule) {
+          return Response.json({ error: "Invalid rule payload" }, { status: 400 });
         }
         const config = await loadConfig();
-        config.ruleUrl = body.ruleUrl.trim() || undefined;
-        config.ruleCacheTtlHours = parsedTtl;
+        config.rules.push(rule);
+        if (!config.activeRuleUrl) {
+          config.activeRuleUrl = rule.url;
+        }
         await saveConfig(config);
-        return Response.json(buildRulesResponse(config));
+        return Response.json(buildRulesResponse(config), { status: 201 });
       } catch (err) {
-        console.error("[sub-ok] failed to save ruleUrl:", err);
-        return Response.json({ error: "Failed to save ruleUrl" }, { status: 500 });
+        console.error("[sub-ok] failed to add rule:", err);
+        return Response.json({ error: "Failed to add rule" }, { status: 500 });
       }
     }
 
-    if (url.pathname === "/api/rules/refresh" && req.method === "POST") {
+    if (url.pathname === "/api/rules/custom" && req.method === "PUT") {
       try {
-        const config = await loadConfig();
-        if (!config.ruleUrl) {
-          return Response.json({ error: "ruleUrl is not configured" }, { status: 400 });
+        const body = (await req.json()) as Record<string, unknown>;
+        if (!Array.isArray(body?.customRules)) {
+          return Response.json({ error: "Invalid customRules" }, { status: 400 });
         }
-        const ruleTtlMs = (config.ruleCacheTtlHours ?? DEFAULT_RULE_TTL_HOURS) * 60 * 60 * 1000;
-        await getOrRefreshRules(config.ruleUrl, ruleTtlMs, true, false);
+        const cleaned = body.customRules
+          .filter((line): line is string => typeof line === "string")
+          .map((line) => line.trim())
+          .filter((line) => line && !line.startsWith("#"));
+        const config = await loadConfig();
+        config.customRules = cleaned.length > 0 ? cleaned : undefined;
+        await saveConfig(config);
         return Response.json(buildRulesResponse(config));
       } catch (err) {
-        console.error("[sub-ok] failed to refresh rules:", err);
-        return Response.json({ error: "Failed to refresh rules" }, { status: 500 });
+        console.error("[sub-ok] failed to save custom rules:", err);
+        return Response.json({ error: "Failed to save custom rules" }, { status: 500 });
+      }
+    }
+
+    if (url.pathname === "/api/rules/active" && req.method === "PUT") {
+      try {
+        const body = (await req.json()) as Record<string, unknown>;
+        if (typeof body?.activeRuleUrl !== "string") {
+          return Response.json({ error: "Invalid activeRuleUrl" }, { status: 400 });
+        }
+        const config = await loadConfig();
+        const targetUrl = body.activeRuleUrl.trim();
+        if (targetUrl && !config.rules.some((r) => r.url === targetUrl)) {
+          return Response.json({ error: "Rule not found" }, { status: 404 });
+        }
+        config.activeRuleUrl = targetUrl || undefined;
+        await saveConfig(config);
+        return Response.json(buildRulesResponse(config));
+      } catch (err) {
+        console.error("[sub-ok] failed to set active rule:", err);
+        return Response.json({ error: "Failed to set active rule" }, { status: 500 });
+      }
+    }
+
+    const refreshRuleMatch = url.pathname.match(/^\/api\/rules\/([^/]+)\/refresh$/);
+    if (refreshRuleMatch && req.method === "POST") {
+      try {
+        const config = await loadConfig();
+        const idx = parseIndex(refreshRuleMatch[1]!, config.rules.length);
+        if (idx === null) {
+          return Response.json({ error: "Rule not found" }, { status: 404 });
+        }
+        await getOrRefreshRule(config.rules[idx]!, true, false);
+        return Response.json(buildRulesResponse(config));
+      } catch (err) {
+        console.error("[sub-ok] failed to refresh rule:", err);
+        return Response.json({ error: "Failed to refresh rule" }, { status: 500 });
+      }
+    }
+
+    const ruleItemMatch = url.pathname.match(/^\/api\/rules\/([^/]+)$/);
+    if (ruleItemMatch && (req.method === "PUT" || req.method === "DELETE")) {
+      try {
+        const config = await loadConfig();
+        const idx = parseIndex(ruleItemMatch[1]!, config.rules.length);
+        if (idx === null) {
+          return Response.json({ error: "Rule not found" }, { status: 404 });
+        }
+
+        const prevUrl = config.rules[idx]!.url;
+        if (req.method === "PUT") {
+          const rule = parseRuleBody(await req.json());
+          if (!rule) {
+            return Response.json({ error: "Invalid rule payload" }, { status: 400 });
+          }
+          config.rules[idx] = rule;
+          if (config.activeRuleUrl === prevUrl) {
+            config.activeRuleUrl = rule.url;
+          }
+        } else {
+          config.rules.splice(idx, 1);
+          if (config.activeRuleUrl === prevUrl) {
+            config.activeRuleUrl = config.rules[0]?.url;
+          }
+        }
+
+        await saveConfig(config);
+        pruneRulesCache(config.rules);
+        await saveRulesCache(rulesCache);
+        return Response.json(buildRulesResponse(config));
+      } catch (err) {
+        console.error("[sub-ok] failed to update rule:", err);
+        return Response.json({ error: "Failed to update rule" }, { status: 500 });
       }
     }
 

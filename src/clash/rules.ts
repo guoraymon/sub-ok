@@ -16,6 +16,8 @@ export interface RulesCache {
   expiresAt: number;
 }
 
+export type RulesCacheStore = Record<string, RulesCache>;
+
 interface RulesetEntry {
   group: string;
   source: string;
@@ -141,34 +143,48 @@ async function fetchRuleset(entry: RulesetEntry, timeoutMs: number): Promise<str
   }
 }
 
-export async function loadRulesCache(path = DEFAULT_RULES_CACHE_PATH): Promise<RulesCache | null> {
+function isValidRulesCache(val: unknown): val is RulesCache {
+  if (!val || typeof val !== "object") return false;
+  const raw = val as Partial<RulesCache>;
+  return (
+    typeof raw.url === "string" &&
+    Array.isArray(raw.groups) &&
+    Array.isArray(raw.rules) &&
+    typeof raw.updatedAt === "string" &&
+    typeof raw.expiresAt === "number"
+  );
+}
+
+export async function loadRulesCache(path = DEFAULT_RULES_CACHE_PATH): Promise<RulesCacheStore> {
   const file = Bun.file(path);
-  if (!(await file.exists())) return null;
+  if (!(await file.exists())) return {};
   try {
-    const raw = (await file.json()) as Partial<RulesCache>;
-    if (
-      typeof raw.url === "string" &&
-      Array.isArray(raw.groups) &&
-      Array.isArray(raw.rules) &&
-      typeof raw.updatedAt === "string" &&
-      typeof raw.expiresAt === "number"
-    ) {
-      return raw as RulesCache;
+    const raw = (await file.json()) as Record<string, unknown>;
+    if (!raw || typeof raw !== "object") return {};
+    // Backward compatibility with legacy single-object cache format
+    if (isValidRulesCache(raw)) {
+      return { [raw.url]: raw };
     }
-    return null;
+    const store: RulesCacheStore = {};
+    for (const [key, val] of Object.entries(raw)) {
+      if (isValidRulesCache(val)) {
+        store[key] = val;
+      }
+    }
+    return store;
   } catch {
-    return null;
+    return {};
   }
 }
 
 export async function saveRulesCache(
-  cache: RulesCache,
+  store: RulesCacheStore,
   path = DEFAULT_RULES_CACHE_PATH,
 ): Promise<void> {
-  await Bun.write(path, JSON.stringify(cache));
+  await Bun.write(path, JSON.stringify(store));
 }
 
-export async function refreshRules(ruleUrl: string, timeoutMs = 15000): Promise<RulesCache> {
+export async function fetchRules(ruleUrl: string, timeoutMs = 15000): Promise<RulesCache> {
   const res = await fetch(ruleUrl, { signal: AbortSignal.timeout(timeoutMs) });
   if (!res.ok) {
     throw new Error(`Failed to fetch rule config: HTTP ${res.status}`);
@@ -178,13 +194,11 @@ export async function refreshRules(ruleUrl: string, timeoutMs = 15000): Promise<
   const ruleLists = await Promise.all(rulesets.map((entry) => fetchRuleset(entry, timeoutMs)));
 
   const now = Date.now();
-  const cache: RulesCache = {
+  return {
     url: ruleUrl,
     groups,
     rules: ruleLists.flat(),
     updatedAt: new Date(now).toISOString(),
     expiresAt: now + RULES_CACHE_TTL_MS,
   };
-  await saveRulesCache(cache);
-  return cache;
 }

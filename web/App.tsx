@@ -29,12 +29,19 @@ interface SubscriptionsResponse {
   allNodeNames: string[];
 }
 
-interface RulesResponse {
-  ruleUrl: string;
-  ruleCacheTtlHours: number;
+interface RuleItem {
+  name: string;
+  url: string;
+  cacheTtlHours: number;
   updatedAt: string | null;
   groupCount: number;
   ruleCount: number;
+}
+
+interface RulesResponse {
+  activeRuleUrl: string;
+  customRules: string[];
+  rules: RuleItem[];
 }
 
 function formatTime(iso: string | null): string {
@@ -63,15 +70,11 @@ export function App() {
   const [allNodeNames, setAllNodeNames] = useState<string[]>([]);
   const [savingFilter, setSavingFilter] = useState(false);
 
-  const [ruleUrl, setRuleUrl] = useState("");
-  const [ruleCacheTtlHours, setRuleCacheTtlHours] = useState("24");
-  const [rulesMeta, setRulesMeta] = useState<Omit<RulesResponse, "ruleUrl" | "ruleCacheTtlHours">>({
-    updatedAt: null,
-    groupCount: 0,
-    ruleCount: 0,
-  });
-  const [savingRule, setSavingRule] = useState(false);
-  const [refreshingRule, setRefreshingRule] = useState(false);
+  const [rules, setRules] = useState<RuleItem[]>([]);
+  const [activeRuleUrl, setActiveRuleUrl] = useState("");
+  const [customRulesText, setCustomRulesText] = useState("");
+  const [savingCustomRules, setSavingCustomRules] = useState(false);
+  const [refreshingRuleIndex, setRefreshingRuleIndex] = useState<number | null>(null);
 
   const [dialogOpen, setDialogOpen] = useState(false);
   const [editingIndex, setEditingIndex] = useState<number | null>(null);
@@ -79,6 +82,13 @@ export function App() {
   const [url, setUrl] = useState("");
   const [cacheTtlMin, setCacheTtlMin] = useState("10");
   const [saving, setSaving] = useState(false);
+
+  const [ruleDialogOpen, setRuleDialogOpen] = useState(false);
+  const [editingRuleIndex, setEditingRuleIndex] = useState<number | null>(null);
+  const [ruleName, setRuleName] = useState("");
+  const [ruleUrlInput, setRuleUrlInput] = useState("");
+  const [ruleTtlHours, setRuleTtlHours] = useState("24");
+  const [savingRule, setSavingRule] = useState(false);
 
   const subUrl = `${window.location.origin}/sub`;
 
@@ -90,13 +100,9 @@ export function App() {
   };
 
   const applyRulesResponse = (data: RulesResponse) => {
-    setRuleUrl(data.ruleUrl);
-    setRuleCacheTtlHours(String(data.ruleCacheTtlHours));
-    setRulesMeta({
-      updatedAt: data.updatedAt,
-      groupCount: data.groupCount,
-      ruleCount: data.ruleCount,
-    });
+    setRules(data.rules);
+    setActiveRuleUrl(data.activeRuleUrl);
+    setCustomRulesText(data.customRules.join("\n"));
   };
 
   const fetchAll = useCallback(async () => {
@@ -175,22 +181,74 @@ export function App() {
     }
   };
 
-  const handleSaveRuleUrl = async (e: React.FormEvent) => {
+  const handleSelectActiveRule = async (targetUrl: string) => {
+    setError(null);
+    try {
+      const res = await fetch("/api/rules/active", {
+        method: "PUT",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ activeRuleUrl: targetUrl }),
+      });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      applyRulesResponse((await res.json()) as RulesResponse);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "切换分流规则失败");
+    }
+  };
+
+  const handleRefreshRule = async (idx: number) => {
+    setRefreshingRuleIndex(idx);
+    setError(null);
+    try {
+      const res = await fetch(`/api/rules/${idx}/refresh`, { method: "POST" });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      applyRulesResponse((await res.json()) as RulesResponse);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "更新分流规则失败");
+    } finally {
+      setRefreshingRuleIndex(null);
+    }
+  };
+
+  const openAddRuleDialog = () => {
+    setEditingRuleIndex(null);
+    setRuleName("");
+    setRuleUrlInput("");
+    setRuleTtlHours("24");
+    setRuleDialogOpen(true);
+  };
+
+  const openEditRuleDialog = (idx: number, rule: RuleItem) => {
+    setEditingRuleIndex(idx);
+    setRuleName(rule.name);
+    setRuleUrlInput(rule.url);
+    setRuleTtlHours(String(rule.cacheTtlHours));
+    setRuleDialogOpen(true);
+  };
+
+  const handleSaveRule = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!ruleName.trim() || !ruleUrlInput.trim()) return;
+
     setSavingRule(true);
     setError(null);
     try {
-      const res = await fetch("/api/rules", {
-        method: "PUT",
+      const endpoint =
+        editingRuleIndex === null ? "/api/rules" : `/api/rules/${editingRuleIndex}`;
+      const method = editingRuleIndex === null ? "POST" : "PUT";
+      const res = await fetch(endpoint, {
+        method,
         headers: { "content-type": "application/json" },
         body: JSON.stringify({
-          ruleUrl: ruleUrl.trim(),
-          ruleCacheTtlHours: Number(ruleCacheTtlHours),
+          name: ruleName.trim(),
+          url: ruleUrlInput.trim(),
+          cacheTtlHours: Number(ruleTtlHours),
         }),
       });
       const data = (await res.json()) as RulesResponse & { error?: string };
       if (!res.ok) throw new Error(data.error ?? `HTTP ${res.status}`);
       applyRulesResponse(data);
+      setRuleDialogOpen(false);
     } catch (err) {
       setError(err instanceof Error ? err.message : "保存分流规则失败");
     } finally {
@@ -198,17 +256,39 @@ export function App() {
     }
   };
 
-  const handleRefreshRules = async () => {
-    setRefreshingRule(true);
+  const handleDeleteRule = async (idx: number, rule: RuleItem) => {
+    if (!window.confirm(`确定删除分流规则「${rule.name}」吗？`)) return;
+
     setError(null);
     try {
-      const res = await fetch("/api/rules/refresh", { method: "POST" });
+      const res = await fetch(`/api/rules/${idx}`, { method: "DELETE" });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       applyRulesResponse((await res.json()) as RulesResponse);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "更新分流规则失败");
+      setError(err instanceof Error ? err.message : "删除分流规则失败");
+    }
+  };
+
+  const handleSaveCustomRules = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setSavingCustomRules(true);
+    setError(null);
+    try {
+      const lines = customRulesText
+        .split(/\r?\n/)
+        .map((line) => line.trim())
+        .filter((line) => line && !line.startsWith("#"));
+      const res = await fetch("/api/rules/custom", {
+        method: "PUT",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ customRules: lines }),
+      });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      applyRulesResponse((await res.json()) as RulesResponse);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "保存自定义规则失败");
     } finally {
-      setRefreshingRule(false);
+      setSavingCustomRules(false);
     }
   };
 
@@ -363,26 +443,7 @@ export function App() {
               <TableBody>
                 {subscriptions.map((sub, idx) => {
                   const isRefreshing = refreshingAll || refreshingIndex === idx;
-                  const filterPreview = (() => {
-    const pattern = filter.trim();
-    if (!pattern) {
-      return { matched: allNodeNames, excluded: [] as string[], invalid: false };
-    }
-    try {
-      const regex = new RegExp(pattern);
-      const matched: string[] = [];
-      const excluded: string[] = [];
-      for (const nodeName of allNodeNames) {
-        if (regex.test(nodeName)) matched.push(nodeName);
-        else excluded.push(nodeName);
-      }
-      return { matched, excluded, invalid: false };
-    } catch {
-      return { matched: [] as string[], excluded: allNodeNames, invalid: true };
-    }
-  })();
-
-  return (
+                  return (
                     <TableRow key={`${sub.name}-${idx}`}>
                       <TableCell className="font-medium">{sub.name}</TableCell>
                       <TableCell className="max-w-xs truncate font-mono text-xs text-muted-foreground">
@@ -472,7 +533,8 @@ export function App() {
           ) : (
             <div className="space-y-2">
               <p className="text-xs text-muted-foreground">
-                保留 <span className="font-medium text-foreground">{filterPreview.matched.length}</span>{" "}
+                保留{" "}
+                <span className="font-medium text-foreground">{filterPreview.matched.length}</span>{" "}
                 / 共 {allNodeNames.length} 个节点
                 {filterPreview.excluded.length > 0
                   ? `（已过滤 ${filterPreview.excluded.length} 个）`
@@ -507,51 +569,117 @@ export function App() {
             <div>
               <CardTitle>分流规则（Clash）</CardTitle>
               <CardDescription className="mt-1">
-                配置 ACL4SSR 规则地址，生成 Clash 策略组与分流规则
+                可配置多套 ACL4SSR 规则并单选启用，每套规则独立缓存
               </CardDescription>
             </div>
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={handleRefreshRules}
-              disabled={refreshingRule || !ruleUrl.trim()}
-            >
-              <RefreshCw className={`h-4 w-4 ${refreshingRule ? "animate-spin" : ""}`} />
-              {refreshingRule ? "更新中..." : "更新规则"}
+            <Button size="sm" variant="outline" onClick={openAddRuleDialog}>
+              <Plus className="h-4 w-4" />
+              新增规则
             </Button>
           </div>
         </CardHeader>
-        <CardContent className="space-y-3">
-          <form onSubmit={handleSaveRuleUrl} className="flex flex-wrap gap-2">
-            <Input
-              type="url"
-              className="min-w-60 flex-1"
-              placeholder="输入 ACL4SSR .ini 规则地址，例如 https://raw.githubusercontent.com/..."
-              value={ruleUrl}
-              onChange={(e) => setRuleUrl(e.target.value)}
-            />
-            <div className="flex items-center gap-1.5">
-              <Input
-                type="number"
-                min="1"
-                className="w-24"
-                aria-label="规则缓存小时数"
-                value={ruleCacheTtlHours}
-                onChange={(e) => setRuleCacheTtlHours(e.target.value)}
-                required
-              />
-              <span className="whitespace-nowrap text-xs text-muted-foreground">小时</span>
+        <CardContent className="space-y-6">
+          {rules.length === 0 ? (
+            <p className="py-6 text-center text-sm text-muted-foreground">
+              暂无分流规则，点击右上角「新增规则」添加。
+            </p>
+          ) : (
+            <Table>
+              <TableHeader>
+                <TableRow>
+                  <TableHead className="w-16">启用</TableHead>
+                  <TableHead className="w-32">名称</TableHead>
+                  <TableHead>规则地址</TableHead>
+                  <TableHead className="w-36">策略组 / 规则</TableHead>
+                  <TableHead className="w-40">更新时间</TableHead>
+                  <TableHead className="w-28 text-right">操作</TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {rules.map((rule, idx) => {
+                  const isActive = rule.url === activeRuleUrl;
+                  const isRefreshing = refreshingRuleIndex === idx;
+                  return (
+                    <TableRow key={`${rule.name}-${idx}`}>
+                      <TableCell>
+                        <input
+                          type="radio"
+                          name="active-rule"
+                          checked={isActive}
+                          onChange={() => handleSelectActiveRule(rule.url)}
+                          className="h-4 w-4 cursor-pointer accent-primary"
+                          aria-label={`启用 ${rule.name}`}
+                        />
+                      </TableCell>
+                      <TableCell className="font-medium">{rule.name}</TableCell>
+                      <TableCell className="max-w-xs truncate font-mono text-xs text-muted-foreground">
+                        {rule.url}
+                      </TableCell>
+                      <TableCell className="text-xs text-muted-foreground">
+                        {rule.updatedAt ? `${rule.groupCount} 组 / ${rule.ruleCount} 条` : "-"}
+                      </TableCell>
+                      <TableCell className="whitespace-nowrap text-xs text-muted-foreground">
+                        <div>{formatTime(rule.updatedAt)}</div>
+                        <div className="text-[11px] opacity-75">
+                          缓存 {rule.cacheTtlHours} 小时
+                        </div>
+                      </TableCell>
+                      <TableCell className="text-right">
+                        <div className="inline-flex items-center gap-1">
+                          <Button
+                            variant="ghost"
+                            size="icon"
+                            aria-label="更新规则"
+                            disabled={isRefreshing}
+                            onClick={() => handleRefreshRule(idx)}
+                          >
+                            <RefreshCw
+                              className={`h-4 w-4 ${isRefreshing ? "animate-spin" : ""}`}
+                            />
+                          </Button>
+                          <Button
+                            variant="ghost"
+                            size="icon"
+                            aria-label="编辑规则"
+                            onClick={() => openEditRuleDialog(idx, rule)}
+                          >
+                            <Pencil className="h-4 w-4" />
+                          </Button>
+                          <Button
+                            variant="ghost"
+                            size="icon"
+                            aria-label="删除规则"
+                            onClick={() => handleDeleteRule(idx, rule)}
+                          >
+                            <Trash2 className="h-4 w-4 text-destructive" />
+                          </Button>
+                        </div>
+                      </TableCell>
+                    </TableRow>
+                  );
+                })}
+              </TableBody>
+            </Table>
+          )}
+
+          <form onSubmit={handleSaveCustomRules} className="space-y-2 border-t pt-4">
+            <div className="flex items-center justify-between gap-2">
+              <label className="text-sm font-medium" htmlFor="custom-rules">
+                自定义补充规则（优先于远程分流规则匹配，每行一条）
+              </label>
+              <Button type="submit" size="sm" disabled={savingCustomRules}>
+                {savingCustomRules ? "保存中..." : "保存自定义规则"}
+              </Button>
             </div>
-            <Button type="submit" disabled={savingRule}>
-              {savingRule ? "保存中..." : "保存"}
-            </Button>
+            <textarea
+              id="custom-rules"
+              rows={4}
+              placeholder={"DOMAIN-SUFFIX,openai.com,🚀 节点选择\nDOMAIN-SUFFIX,example.com,DIRECT"}
+              value={customRulesText}
+              onChange={(e) => setCustomRulesText(e.target.value)}
+              className="flex w-full rounded-md border border-input bg-transparent px-3 py-2 font-mono text-xs shadow-xs placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            />
           </form>
-          <p className="text-xs text-muted-foreground">
-            规则更新时间：{formatTime(rulesMeta.updatedAt)}
-            {rulesMeta.updatedAt
-              ? `（${rulesMeta.groupCount} 个策略组，${rulesMeta.ruleCount} 条规则）`
-              : ""}
-          </p>
         </CardContent>
       </Card>
 
@@ -606,6 +734,62 @@ export function App() {
             </Button>
             <Button type="submit" disabled={saving}>
               {saving ? "保存中..." : "保存"}
+            </Button>
+          </DialogFooter>
+        </form>
+      </Dialog>
+
+      <Dialog open={ruleDialogOpen} onOpenChange={setRuleDialogOpen}>
+        <form onSubmit={handleSaveRule}>
+          <DialogHeader>
+            <DialogTitle>{editingRuleIndex === null ? "新增分流规则" : "编辑分流规则"}</DialogTitle>
+          </DialogHeader>
+          <div className="space-y-4">
+            <div className="space-y-1.5">
+              <label className="text-sm font-medium" htmlFor="rule-name">
+                名称
+              </label>
+              <Input
+                id="rule-name"
+                placeholder="例如：ACL4SSR Mini"
+                value={ruleName}
+                onChange={(e) => setRuleName(e.target.value)}
+                required
+              />
+            </div>
+            <div className="space-y-1.5">
+              <label className="text-sm font-medium" htmlFor="rule-url">
+                规则地址
+              </label>
+              <Input
+                id="rule-url"
+                type="url"
+                placeholder="https://raw.githubusercontent.com/..."
+                value={ruleUrlInput}
+                onChange={(e) => setRuleUrlInput(e.target.value)}
+                required
+              />
+            </div>
+            <div className="space-y-1.5">
+              <label className="text-sm font-medium" htmlFor="rule-ttl-input">
+                缓存时间（小时）
+              </label>
+              <Input
+                id="rule-ttl-input"
+                type="number"
+                min="1"
+                value={ruleTtlHours}
+                onChange={(e) => setRuleTtlHours(e.target.value)}
+                required
+              />
+            </div>
+          </div>
+          <DialogFooter>
+            <Button type="button" variant="outline" onClick={() => setRuleDialogOpen(false)}>
+              取消
+            </Button>
+            <Button type="submit" disabled={savingRule}>
+              {savingRule ? "保存中..." : "保存"}
             </Button>
           </DialogFooter>
         </form>

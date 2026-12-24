@@ -4,11 +4,23 @@ export interface Subscription {
   cacheTtlMin?: number;
 }
 
+export interface RuleConfig {
+  name: string;
+  url: string;
+  cacheTtlHours?: number;
+}
+
 export interface Config {
   filter?: string;
+  activeRuleUrl?: string;
+  rules: RuleConfig[];
+  customRules?: string[];
+  subscriptions: Subscription[];
+}
+
+interface LegacyConfig extends Partial<Config> {
   ruleUrl?: string;
   ruleCacheTtlHours?: number;
-  subscriptions: Subscription[];
 }
 
 export async function loadConfig(path = "./config.json"): Promise<Config> {
@@ -17,15 +29,12 @@ export async function loadConfig(path = "./config.json"): Promise<Config> {
     throw new Error(`Config file not found: ${path}`);
   }
 
-  const raw = (await file.json()) as Partial<Config>;
+  const raw = (await file.json()) as LegacyConfig;
   if (!Array.isArray(raw.subscriptions)) {
     throw new Error(`Invalid config: "subscriptions" must be an array`);
   }
   if (raw.filter !== undefined && typeof raw.filter !== "string") {
     throw new Error(`Invalid config: "filter" must be a string`);
-  }
-  if (raw.ruleUrl !== undefined && typeof raw.ruleUrl !== "string") {
-    throw new Error(`Invalid config: "ruleUrl" must be a string`);
   }
 
   const subscriptions: Subscription[] = raw.subscriptions.map((item, idx) => {
@@ -43,13 +52,53 @@ export async function loadConfig(path = "./config.json"): Promise<Config> {
     };
   });
 
-  return {
-    filter: raw.filter?.trim() || undefined,
-    ruleUrl: raw.ruleUrl?.trim() || undefined,
-    ruleCacheTtlHours:
+  let rules: RuleConfig[] = [];
+  if (Array.isArray(raw.rules)) {
+    rules = raw.rules.map((item, idx) => {
+      if (!item || typeof item.name !== "string" || typeof item.url !== "string") {
+        throw new Error(`Invalid rule at index ${idx}: requires string "name" and "url"`);
+      }
+      const cacheTtlHours =
+        typeof item.cacheTtlHours === "number" && item.cacheTtlHours > 0
+          ? item.cacheTtlHours
+          : undefined;
+      return {
+        name: item.name.trim(),
+        url: item.url.trim(),
+        ...(cacheTtlHours ? { cacheTtlHours } : {}),
+      };
+    });
+  } else if (typeof raw.ruleUrl === "string" && raw.ruleUrl.trim()) {
+    const legacyTtl =
       typeof raw.ruleCacheTtlHours === "number" && raw.ruleCacheTtlHours > 0
         ? raw.ruleCacheTtlHours
-        : undefined,
+        : undefined;
+    rules = [
+      {
+        name: "默认规则",
+        url: raw.ruleUrl.trim(),
+        ...(legacyTtl ? { cacheTtlHours: legacyTtl } : {}),
+      },
+    ];
+  }
+
+  const activeRuleUrl =
+    typeof raw.activeRuleUrl === "string" && raw.activeRuleUrl.trim()
+      ? raw.activeRuleUrl.trim()
+      : rules[0]?.url;
+
+  const customRules = Array.isArray(raw.customRules)
+    ? raw.customRules
+        .filter((line): line is string => typeof line === "string")
+        .map((line) => line.trim())
+        .filter((line) => line && !line.startsWith("#"))
+    : undefined;
+
+  return {
+    filter: raw.filter?.trim() || undefined,
+    activeRuleUrl,
+    rules,
+    ...(customRules && customRules.length > 0 ? { customRules } : {}),
     subscriptions,
   };
 }
@@ -57,8 +106,11 @@ export async function loadConfig(path = "./config.json"): Promise<Config> {
 export async function saveConfig(config: Config, path = "./config.json"): Promise<void> {
   const payload: Config = {
     ...(config.filter ? { filter: config.filter } : {}),
-    ...(config.ruleUrl ? { ruleUrl: config.ruleUrl } : {}),
-    ...(config.ruleCacheTtlHours ? { ruleCacheTtlHours: config.ruleCacheTtlHours } : {}),
+    ...(config.activeRuleUrl ? { activeRuleUrl: config.activeRuleUrl } : {}),
+    rules: config.rules,
+    ...(config.customRules && config.customRules.length > 0
+      ? { customRules: config.customRules }
+      : {}),
     subscriptions: config.subscriptions,
   };
   await Bun.write(path, `${JSON.stringify(payload, null, 2)}\n`);
