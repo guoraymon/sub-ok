@@ -1,5 +1,10 @@
 import type { ClashProxy } from "./proxy";
-import { SUPPORTED_CLASH_RULE_TYPES, type ProxyGroupSpec } from "./rules";
+import {
+  BUILTIN_RULE_TARGETS,
+  NO_RESOLVE_RULE_TYPES,
+  SUPPORTED_CLASH_RULE_TYPES,
+} from "./constants";
+import type { ProxyGroupSpec } from "./rules";
 
 function matchProxyNames(proxyNames: string[], filters: string[]): string[] {
   const matched: string[] = [];
@@ -27,6 +32,7 @@ export interface ClashProxyGroup {
   url?: string;
   interval?: number;
   tolerance?: number;
+  strategy?: string;
 }
 
 export function buildProxyGroups(
@@ -58,19 +64,12 @@ export function buildProxyGroups(
     if (spec.url) group.url = spec.url;
     if (spec.interval) group.interval = spec.interval;
     if (spec.tolerance) group.tolerance = spec.tolerance;
+    if (spec.strategy) group.strategy = spec.strategy;
     groups.push(group);
   }
 
   return groups;
 }
-
-const NO_RESOLVE_RULE_TYPES = new Set([
-  "IP-CIDR",
-  "IP-CIDR6",
-  "SRC-IP-CIDR",
-  "GEOIP",
-  "IP-ASN",
-]);
 
 export function buildClashYaml(
   proxies: ClashProxy[],
@@ -79,10 +78,7 @@ export function buildClashYaml(
 ): string {
   const groups = buildProxyGroups(proxies, groupSpecs);
   const validTargets = new Set([
-    "DIRECT",
-    "REJECT",
-    "REJECT-DROP",
-    "PASS",
+    ...BUILTIN_RULE_TARGETS,
     ...groups.map((g) => g.name),
     ...proxies.map((p) => p.name),
   ]);
@@ -94,10 +90,16 @@ export function buildClashYaml(
     const parts = trimmed.split(",").map((p) => p.trim());
     const type = parts[0];
     if (!type || !SUPPORTED_CLASH_RULE_TYPES.has(type)) continue;
+    if (type === "MATCH") {
+      if (parts.length !== 2 || !parts[1] || !validTargets.has(parts[1])) continue;
+      validRules.push(parts.join(","));
+      continue;
+    }
     const hasNoResolve = parts.at(-1) === "no-resolve";
     if (hasNoResolve && !NO_RESOLVE_RULE_TYPES.has(type)) continue;
-    const target = hasNoResolve ? parts.at(-2) : parts.at(-1);
-    if (!target || !validTargets.has(target)) continue;
+    const expectedLen = hasNoResolve ? 4 : 3;
+    if (parts.length !== expectedLen || !parts[1] || !parts[2]) continue;
+    if (!validTargets.has(parts[2])) continue;
     validRules.push(parts.join(","));
   }
 

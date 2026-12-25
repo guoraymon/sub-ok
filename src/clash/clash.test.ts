@@ -1,6 +1,13 @@
 import { describe, expect, test } from "bun:test";
 import { isLoopbackIp, validateExternalUrl } from "../net";
-import { decodeBase64Flexible, parseProxies, parseProxyUri, parseVlessUri } from "./proxy";
+import {
+  decodeBase64Flexible,
+  parseHysteria2Uri,
+  parseProxies,
+  parseProxyUri,
+  parseTrojanUri,
+  parseVlessUri,
+} from "./proxy";
 import { parseAclIni, parseRulesetLine } from "./rules";
 import { buildClashYaml } from "./yaml";
 
@@ -78,6 +85,14 @@ describe("proxy URI parsing", () => {
     expect(encodedCreds?.password).toBe("secret");
     expect(encodedCreds?.port).toBe(8388);
   });
+
+  test("preserves user:pass credentials for hysteria2 and trojan URIs", () => {
+    const hy2 = parseHysteria2Uri("hy2://user:pass@4.4.4.4:443#Hy2Auth");
+    expect(hy2?.password).toBe("user:pass");
+
+    const trojan = parseTrojanUri("trojan://p1:p2@3.3.3.3:443#TrojanColon");
+    expect(trojan?.password).toBe("p1:p2");
+  });
 });
 
 describe("ACL4SSR rules parsing", () => {
@@ -93,6 +108,28 @@ describe("ACL4SSR rules parsing", () => {
     expect(groups).toHaveLength(1);
     expect(groups[0]?.name).toBe("Proxy");
     expect(rulesets).toHaveLength(2);
+  });
+
+  test("parses single-comma interval and load-balance strategy without treating them as filters", () => {
+    const ini = [
+      "custom_proxy_group=Auto`url-test`.*`http://www.gstatic.com/generate_204`300,5",
+      "custom_proxy_group=LB`load-balance`.*`http://www.gstatic.com/generate_204`300,5`consistent-hashing",
+    ].join("\n");
+
+    const { groups } = parseAclIni(ini);
+    expect(groups[0]?.interval).toBe(300);
+    expect(groups[0]?.filters).toEqual([".*"]);
+    expect(groups[1]?.interval).toBe(300);
+    expect(groups[1]?.strategy).toBe("consistent-hashing");
+    expect(groups[1]?.filters).toEqual([".*"]);
+
+    const yaml = buildClashYaml(
+      [{ name: "HK", type: "vless", server: "1.1.1.1", port: 443, uuid: "u", udp: true }],
+      groups,
+      [],
+    );
+    expect(yaml).toContain('"strategy":"consistent-hashing"');
+    expect(yaml).toContain('"proxies":["HK"]');
   });
 
   test("parses clash-domain and clash-ipcidr lines including YAML payload items", () => {
@@ -112,6 +149,9 @@ describe("ACL4SSR rules parsing", () => {
     );
     expect(parseRulesetLine("  - 1.1.1.0/24 # CF", "Proxy", "ipcidr")).toBe(
       "IP-CIDR,1.1.1.0/24,Proxy,no-resolve",
+    );
+    expect(parseRulesetLine("IP-ASN,13335,no-resolve", "Proxy", "classic")).toBe(
+      "IP-ASN,13335,Proxy,no-resolve",
     );
   });
 });
@@ -143,21 +183,33 @@ describe("buildClashYaml", () => {
     expect(yaml).toContain('"DOMAIN-SUFFIX,bypass.com,PASS"');
   });
 
-  test("only allows no-resolve on IP/GEOIP rules", () => {
+  test("only allows no-resolve on IP/GEOIP rules and validates IP-ASN and part counts", () => {
     const yaml = buildClashYaml(
       [],
       [],
       [
         "IP-CIDR,10.0.0.0/8,DIRECT,no-resolve",
         "GEOIP,CN,DIRECT,no-resolve",
+        "IP-ASN,13335,DIRECT,no-resolve",
         "DOMAIN-SUFFIX,example.com,DIRECT,no-resolve",
         "DST-PORT,443,DIRECT,no-resolve",
+        "DOMAIN-SUFFIX,DIRECT",
+        "DOMAIN-SUFFIX,,DIRECT",
+        "IP-CIDR,DIRECT,no-resolve",
+        "MATCH,extra,DIRECT",
+        "MATCH,DIRECT",
       ],
     );
     expect(yaml).toContain('"IP-CIDR,10.0.0.0/8,DIRECT,no-resolve"');
     expect(yaml).toContain('"GEOIP,CN,DIRECT,no-resolve"');
+    expect(yaml).toContain('"IP-ASN,13335,DIRECT,no-resolve"');
+    expect(yaml).toContain('"MATCH,DIRECT"');
     expect(yaml).not.toContain("example.com");
     expect(yaml).not.toContain("DST-PORT,443");
+    expect(yaml).not.toContain('"DOMAIN-SUFFIX,DIRECT"');
+    expect(yaml).not.toContain('"DOMAIN-SUFFIX,,DIRECT"');
+    expect(yaml).not.toContain('"IP-CIDR,DIRECT,no-resolve"');
+    expect(yaml).not.toContain('"MATCH,extra,DIRECT"');
   });
 });
 

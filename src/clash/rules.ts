@@ -1,6 +1,17 @@
 import { atomicWriteFile } from "../cache";
 import { getDataFilePath } from "../paths";
 import { safeFetchText } from "../net";
+import { NO_RESOLVE_RULE_TYPES, SUPPORTED_CLASH_RULE_TYPES } from "./constants";
+
+export { SUPPORTED_CLASH_RULE_TYPES };
+
+export type LoadBalanceStrategy = "consistent-hashing" | "round-robin" | "sticky-sessions";
+
+const LOAD_BALANCE_STRATEGIES = new Set<LoadBalanceStrategy>([
+  "consistent-hashing",
+  "round-robin",
+  "sticky-sessions",
+]);
 
 export interface ProxyGroupSpec {
   name: string;
@@ -10,6 +21,7 @@ export interface ProxyGroupSpec {
   url?: string;
   interval?: number;
   tolerance?: number;
+  strategy?: LoadBalanceStrategy;
 }
 
 export interface RulesCache {
@@ -47,10 +59,12 @@ function parseProxyGroup(raw: string): ProxyGroupSpec | null {
       spec.refs.push(token.slice(2));
     } else if (/^https?:\/\//.test(token)) {
       spec.url = token;
-    } else if (/^\d+(,\d*,\d*)?$/.test(token)) {
+    } else if (/^\d+(?:,\d*){0,2}$/.test(token)) {
       const [intervalStr, , toleranceStr] = token.split(",");
       if (intervalStr) spec.interval = Number(intervalStr);
       if (toleranceStr) spec.tolerance = Number(toleranceStr);
+    } else if (type === "load-balance" && LOAD_BALANCE_STRATEGIES.has(token as LoadBalanceStrategy)) {
+      spec.strategy = token as LoadBalanceStrategy;
     } else {
       spec.filters.push(token);
     }
@@ -88,32 +102,25 @@ export function parseAclIni(content: string): {
   return { groups, rulesets };
 }
 
-export const SUPPORTED_CLASH_RULE_TYPES = new Set([
-  "DOMAIN",
-  "DOMAIN-SUFFIX",
-  "DOMAIN-KEYWORD",
-  "GEOIP",
-  "IP-CIDR",
-  "IP-CIDR6",
-  "SRC-IP-CIDR",
-  "SRC-PORT",
-  "DST-PORT",
-  "PROCESS-NAME",
-  "PROCESS-PATH",
-  "MATCH",
-]);
-
 function attachGroupToRule(ruleLine: string, group: string): string | null {
   const line = ruleLine.trim();
   if (!line || line.startsWith("#") || line.startsWith(";") || line.startsWith("//")) {
     return null;
   }
   const parts = line.split(",").map((p) => p.trim());
-  if (parts.length < 2 || !SUPPORTED_CLASH_RULE_TYPES.has(parts[0]!)) return null;
-  if (parts.at(-1) === "no-resolve") {
-    return [...parts.slice(0, -1), group, "no-resolve"].join(",");
+  const type = parts[0];
+  if (!type || !SUPPORTED_CLASH_RULE_TYPES.has(type)) return null;
+  if (type === "MATCH") {
+    return parts.length === 1 ? `MATCH,${group}` : null;
   }
-  return [...parts, group].join(",");
+  if (!parts[1]) return null;
+  if (parts.length === 2) {
+    return `${type},${parts[1]},${group}`;
+  }
+  if (parts.length === 3 && parts[2] === "no-resolve" && NO_RESOLVE_RULE_TYPES.has(type)) {
+    return `${type},${parts[1]},${group},no-resolve`;
+  }
+  return null;
 }
 
 type RulesetKind = "classic" | "domain" | "ipcidr";

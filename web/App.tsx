@@ -27,6 +27,11 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
+import {
+  BUILTIN_RULE_TARGETS,
+  NO_RESOLVE_RULE_TYPES,
+  SUPPORTED_CLASH_RULE_TYPES,
+} from "../src/clash/constants";
 
 interface Subscription {
   name: string;
@@ -61,31 +66,6 @@ interface RulesResponse {
   customRules: string[];
   rules: RuleItem[];
 }
-
-const SUPPORTED_RULE_TYPES = new Set([
-  "DOMAIN",
-  "DOMAIN-SUFFIX",
-  "DOMAIN-KEYWORD",
-  "GEOIP",
-  "IP-CIDR",
-  "IP-CIDR6",
-  "SRC-IP-CIDR",
-  "SRC-PORT",
-  "DST-PORT",
-  "PROCESS-NAME",
-  "PROCESS-PATH",
-  "MATCH",
-]);
-
-const NO_RESOLVE_RULE_TYPES = new Set([
-  "IP-CIDR",
-  "IP-CIDR6",
-  "SRC-IP-CIDR",
-  "GEOIP",
-  "IP-ASN",
-]);
-
-const BUILTIN_RULE_TARGETS = ["DIRECT", "REJECT", "REJECT-DROP", "PASS"];
 
 const FILTER_PRESETS: { label: string; pattern: string }[] = [
   { label: "常用地区", pattern: "香港|日本|新加坡|美国|台湾|HK|JP|SG|US|TW" },
@@ -689,7 +669,7 @@ export function App() {
       if (!line || line.startsWith("#")) continue;
       const parts = line.split(",").map((p) => p.trim());
       const type = parts[0] ?? "";
-      if (!SUPPORTED_RULE_TYPES.has(type)) {
+      if (!SUPPORTED_CLASH_RULE_TYPES.has(type)) {
         warnings.push({
           lineNo: i + 1,
           message: `不支持的规则类型「${type || "空"}」（生成 YAML 时将被跳过）`,

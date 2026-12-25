@@ -51,6 +51,12 @@ function safeDecode(str: string): string {
   }
 }
 
+function extractUrlAuth(parsed: URL): string {
+  const user = safeDecode(parsed.username);
+  const pass = safeDecode(parsed.password);
+  return pass ? `${user}:${pass}` : user;
+}
+
 export function decodeBase64Flexible(raw: string): string {
   const normalized = raw.trim().replace(/-/g, "+").replace(/_/g, "/");
   const pad = normalized.length % 4;
@@ -299,7 +305,7 @@ export function parseTrojanUri(uri: string): ClashProxy | null {
 
   const server = stripBrackets(parsed.hostname);
   const port = Number(parsed.port) || 443;
-  const password = safeDecode(parsed.username);
+  const password = extractUrlAuth(parsed);
   if (!server || !port || !password) return null;
 
   const params = parsed.searchParams;
@@ -355,7 +361,7 @@ export function parseHysteria2Uri(uri: string): ClashProxy | null {
 
   const server = stripBrackets(parsed.hostname);
   const port = Number(parsed.port) || 443;
-  const password = safeDecode(parsed.username);
+  const password = extractUrlAuth(parsed);
   if (!server || !port || !password) return null;
 
   const params = parsed.searchParams;
