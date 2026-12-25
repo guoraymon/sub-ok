@@ -142,7 +142,7 @@ export function getProcessCommand(pid: number): string | null {
 
 export function isSubOkCommand(command: string | null): boolean {
   if (!command) return false;
-  return /(?:^|[\s/\\])sub-ok(?:$|[\s])|(?:^|[\s/\\])index\.ts(?:$|[\s])/.test(command);
+  return /(?:^|[\s/\\])sub-ok(?:-[\w-]+)?(?:$|[\s])|(?:^|[\s/\\])index\.ts(?:$|[\s])/.test(command);
 }
 
 export function isSubOkProcess(pid: number): boolean {

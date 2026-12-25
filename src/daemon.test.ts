@@ -98,6 +98,8 @@ describe("PID & log helpers", () => {
 
   it("matches sub-ok process command lines accurately", () => {
     expect(isSubOkCommand("/Users/me/.local/bin/sub-ok run")).toBe(true);
+    expect(isSubOkCommand("./sub-ok-darwin-arm64 run")).toBe(true);
+    expect(isSubOkCommand("/tmp/sub-ok-linux-x64 run")).toBe(true);
     expect(isSubOkCommand("/usr/local/bin/bun /app/index.ts run")).toBe(true);
     expect(isSubOkCommand("/usr/sbin/sshd -D")).toBe(false);
     expect(isSubOkCommand(null)).toBe(false);

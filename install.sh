@@ -45,9 +45,10 @@ verify_checksum() {
   asset="$2"
   sums_file="$3"
 
-  expected="$(awk -v target="$asset" '$2 == target { print $1 }' "$sums_file" || true)"
+  expected="$(awk -v target="$asset" '{ name = $2; sub(/^\*/, "", name); if (name == target) print $1 }' "$sums_file" || true)"
   if [ -z "$expected" ]; then
-    return 0
+    echo "Error: checksum entry for ${asset} not found in SHA256SUMS.txt." >&2
+    exit 1
   fi
 
   if command -v sha256sum >/dev/null 2>&1; then
@@ -55,7 +56,8 @@ verify_checksum() {
   elif command -v shasum >/dev/null 2>&1; then
     actual="$(shasum -a 256 "$file" | awk '{ print $1 }')"
   else
-    return 0
+    echo "Error: sha256sum or shasum is required to verify download integrity." >&2
+    exit 1
   fi
 
   if [ "$actual" != "$expected" ]; then
@@ -92,9 +94,8 @@ trap 'rm -rf "$TMP_DIR"' EXIT INT TERM
 echo "Downloading ${ASSET} (${VERSION})..."
 download "${BASE_URL}/${ASSET}" "${TMP_DIR}/${ASSET}"
 
-if download "${BASE_URL}/SHA256SUMS.txt" "${TMP_DIR}/SHA256SUMS.txt" 2>/dev/null; then
-  verify_checksum "${TMP_DIR}/${ASSET}" "$ASSET" "${TMP_DIR}/SHA256SUMS.txt"
-fi
+download "${BASE_URL}/SHA256SUMS.txt" "${TMP_DIR}/SHA256SUMS.txt"
+verify_checksum "${TMP_DIR}/${ASSET}" "$ASSET" "${TMP_DIR}/SHA256SUMS.txt"
 
 mkdir -p "$INSTALL_DIR"
 chmod +x "${TMP_DIR}/${ASSET}"

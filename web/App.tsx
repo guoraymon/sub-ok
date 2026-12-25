@@ -1384,6 +1384,7 @@ export function App() {
       <Dialog
         open={dialogOpen}
         onOpenChange={(open) => {
+          if (!open && saving) return;
           setDialogOpen(open);
           if (!open) setDialogError(null);
         }}
@@ -1438,7 +1439,12 @@ export function App() {
             </div>
           </div>
           <DialogFooter>
-            <Button type="button" variant="outline" onClick={() => setDialogOpen(false)}>
+            <Button
+              type="button"
+              variant="outline"
+              disabled={saving}
+              onClick={() => setDialogOpen(false)}
+            >
               取消
             </Button>
             <Button type="submit" disabled={saving}>
@@ -1451,6 +1457,7 @@ export function App() {
       <Dialog
         open={ruleDialogOpen}
         onOpenChange={(open) => {
+          if (!open && savingRule) return;
           setRuleDialogOpen(open);
           if (!open) setRuleDialogError(null);
         }}
@@ -1505,7 +1512,12 @@ export function App() {
             </div>
           </div>
           <DialogFooter>
-            <Button type="button" variant="outline" onClick={() => setRuleDialogOpen(false)}>
+            <Button
+              type="button"
+              variant="outline"
+              disabled={savingRule}
+              onClick={() => setRuleDialogOpen(false)}
+            >
               取消
             </Button>
             <Button type="submit" disabled={savingRule}>
