@@ -1,9 +1,9 @@
 import { afterEach, describe, expect, it } from "bun:test";
-import { mkdtempSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { atomicWriteFile } from "./cache";
-import { ensureDataDir, getDataDir, getDataFilePath } from "./paths";
+import { ensureDataDir, getDataDir, getDataFilePath, loadDataDirEnv } from "./paths";
 import {
   buildRunCommand,
   cleanupOwnPidFile,
@@ -13,6 +13,7 @@ import {
   parseDaemonCommand,
   readPidFile,
   readTailLines,
+  rotateLogIfNeeded,
   writePidFile,
 } from "./daemon";
 
@@ -111,22 +112,48 @@ describe("PID & log helpers", () => {
     expect(statSync(cfgPath).mode & 0o777).toBe(0o600);
   });
 
-  it("reads last N lines of log file", () => {
+  it("reads last N lines of log file and respects tail byte cap", () => {
     const dir = createTempDir();
     const logPath = join(dir, ".sub-ok.log");
     writeFileSync(logPath, "line1\nline2\nline3\nline4\n", "utf8");
 
     expect(readTailLines(logPath, 2)).toBe("line3\nline4");
     expect(readTailLines(logPath, 10)).toBe("line1\nline2\nline3\nline4");
+    // Only reads the last 14 bytes ("2\nline3\nline4\n"), drops truncated leading line
+    expect(readTailLines(logPath, 10, 14)).toBe("line3\nline4");
+  });
+
+  it("rotates log file when exceeding max size", () => {
+    const dir = createTempDir();
+    const logPath = join(dir, ".sub-ok.log");
+    writeFileSync(logPath, "x".repeat(100), "utf8");
+
+    expect(rotateLogIfNeeded(logPath, 200)).toBe(false);
+    expect(rotateLogIfNeeded(logPath, 50)).toBe(true);
+    expect(existsSync(logPath)).toBe(false);
+    expect(existsSync(`${logPath}.1`)).toBe(true);
   });
 });
 
-describe("getDataDir", () => {
+describe("getDataDir & loadDataDirEnv", () => {
   it("defaults to ~/.sub-ok and respects SUB_OK_HOME", () => {
     expect(getDataDir({})).toBe(join(homedir(), ".sub-ok"));
     expect(getDataDir({ SUB_OK_HOME: "/tmp/custom-sub-ok" })).toBe(resolve("/tmp/custom-sub-ok"));
     expect(getDataFilePath("config.json", { SUB_OK_HOME: "/tmp/custom-sub-ok" })).toBe(
       join(resolve("/tmp/custom-sub-ok"), "config.json"),
     );
+  });
+
+  it("loads dataDir .env without overriding existing env vars", () => {
+    const dir = createTempDir();
+    writeFileSync(
+      join(dir, ".env"),
+      '# comment\nSUB_OK_PASSWORD="from-file"\nPORT=4000\n',
+      "utf8",
+    );
+    const env: NodeJS.ProcessEnv = { PORT: "5000" };
+    loadDataDirEnv(dir, env);
+    expect(env.SUB_OK_PASSWORD).toBe("from-file");
+    expect(env.PORT).toBe("5000");
   });
 });

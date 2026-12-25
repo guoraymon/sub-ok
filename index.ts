@@ -27,7 +27,10 @@ import {
   startDaemon,
   stopDaemon,
 } from "./src/daemon";
+import { loadDataDirEnv } from "./src/paths";
 import indexHtml from "./web/index.html";
+
+loadDataDirEnv();
 
 const port = Number(process.env.PORT ?? 3000);
 const DEFAULT_SUB_TTL_MIN = 10;

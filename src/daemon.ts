@@ -3,8 +3,12 @@ import {
   chmodSync,
   closeSync,
   existsSync,
+  fstatSync,
   openSync,
   readFileSync,
+  readSync,
+  renameSync,
+  statSync,
   unlinkSync,
   writeFileSync,
 } from "node:fs";
@@ -163,15 +167,48 @@ export function getRunningPid(
   return pid;
 }
 
-export function readTailLines(logPath: string, lines: number): string {
-  if (!existsSync(logPath)) return "";
-  const content = readFileSync(logPath, "utf8");
-  if (!content) return "";
-  const all = content.replace(/\r\n/g, "\n").split("\n");
-  if (all.length > 0 && all[all.length - 1] === "") {
-    all.pop();
+export const LOG_MAX_BYTES = 10 * 1024 * 1024;
+export const LOG_TAIL_MAX_BYTES = 64 * 1024;
+
+export function rotateLogIfNeeded(logPath: string, maxBytes: number = LOG_MAX_BYTES): boolean {
+  if (!existsSync(logPath)) return false;
+  try {
+    const size = statSync(logPath).size;
+    if (size < maxBytes) return false;
+    renameSync(logPath, `${logPath}.1`);
+    return true;
+  } catch {
+    return false;
   }
-  return all.slice(-lines).join("\n");
+}
+
+export function readTailLines(
+  logPath: string,
+  lines: number,
+  maxBytes: number = LOG_TAIL_MAX_BYTES,
+): string {
+  if (!existsSync(logPath)) return "";
+  const fd = openSync(logPath, "r");
+  try {
+    const size = fstatSync(fd).size;
+    if (size === 0) return "";
+    const readSize = Math.min(size, maxBytes);
+    const startOffset = size - readSize;
+    const buf = Buffer.allocUnsafe(readSize);
+    const bytesRead = readSync(fd, buf, 0, readSize, startOffset);
+    const content = buf.subarray(0, bytesRead).toString("utf8");
+    const all = content.replace(/\r\n/g, "\n").split("\n");
+    if (startOffset > 0 && all.length > 1) {
+      // Drop potentially truncated leading line
+      all.shift();
+    }
+    if (all.length > 0 && all[all.length - 1] === "") {
+      all.pop();
+    }
+    return all.slice(-lines).join("\n");
+  } finally {
+    closeSync(fd);
+  }
 }
 
 function sleep(ms: number): Promise<void> {
@@ -196,6 +233,7 @@ export async function startDaemon(options: {
     await options.ensurePassword();
   }
 
+  rotateLogIfNeeded(logPath);
   const { command, args } = buildRunCommand();
   const logFd = openSync(logPath, "a", 0o600);
   try {
@@ -206,7 +244,7 @@ export async function startDaemon(options: {
   let child;
   try {
     child = spawn(command, args, {
-      cwd: dataDir,
+      cwd: process.cwd(),
       env: process.env,
       detached: true,
       stdio: ["ignore", logFd, logFd],
