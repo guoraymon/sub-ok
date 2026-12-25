@@ -121,3 +121,31 @@ export async function saveConfig(config: Config, path = getDataFilePath("config.
   };
   await atomicWriteFile(path, `${JSON.stringify(payload, null, 2)}\n`);
 }
+
+const configQueues = new Map<string, Promise<unknown>>();
+
+export function updateConfig<T>(
+  mutator: (
+    config: Config,
+  ) => { save?: boolean; result: T } | Promise<{ save?: boolean; result: T }>,
+  path = getDataFilePath("config.json"),
+): Promise<T> {
+  const prev = configQueues.get(path) ?? Promise.resolve();
+  const next = prev
+    .catch(() => {})
+    .then(async () => {
+      const config = await loadConfig(path);
+      const { save = true, result } = await mutator(config);
+      if (save) {
+        await saveConfig(config, path);
+      }
+      return result;
+    });
+  configQueues.set(path, next);
+  void next.finally(() => {
+    if (configQueues.get(path) === next) {
+      configQueues.delete(path);
+    }
+  });
+  return next;
+}

@@ -14,6 +14,7 @@ import { buildClashYaml, buildProxyGroups } from "./src/clash/yaml";
 import {
   loadConfig,
   saveConfig,
+  updateConfig,
   type Config,
   type RuleConfig,
   type Subscription,
@@ -655,10 +656,16 @@ const server = Bun.serve({
             { status: 400 },
           );
         }
-        const config = await loadConfig();
-        config.subscriptions.push(sub);
-        await saveConfig(config);
-        return Response.json(buildListResponse(config), { status: 201 });
+        return await updateConfig((config) => {
+          if (config.subscriptions.some((s) => s.url === sub.url)) {
+            return {
+              save: false,
+              result: Response.json({ error: "该订阅地址已存在" }, { status: 400 }),
+            };
+          }
+          config.subscriptions.push(sub);
+          return { result: Response.json(buildListResponse(config), { status: 201 }) };
+        });
       } catch (err) {
         console.error("[sub-ok] failed to add subscription:", err);
         return Response.json({ error: "Failed to add subscription" }, { status: 500 });
@@ -675,9 +682,10 @@ const server = Bun.serve({
         }
         const targetSub = config.subscriptions[idx]!;
         await refreshOne(targetSub, getSubTtlMs(targetSub));
+        const latestConfig = await loadConfig();
         return Response.json({
-          ...buildListResponse(config),
-          rules: buildRulesResponse(config),
+          ...buildListResponse(latestConfig),
+          rules: buildRulesResponse(latestConfig),
         });
       } catch (err) {
         console.error("[sub-ok] failed to refresh subscription:", err);
@@ -688,32 +696,61 @@ const server = Bun.serve({
     const itemMatch = url.pathname.match(/^\/api\/subscriptions\/([^/]+)$/);
     if (itemMatch && (req.method === "PUT" || req.method === "DELETE")) {
       try {
-        const config = await loadConfig();
-        const idx = parseIndex(itemMatch[1]!, config.subscriptions.length);
-        if (idx === null) {
-          return Response.json({ error: "Subscription not found" }, { status: 404 });
-        }
-
+        let nextSub: Subscription | null = null;
         if (req.method === "PUT") {
-          const sub = parseSubscriptionBody(await req.json());
-          if (!sub) {
+          nextSub = parseSubscriptionBody(await req.json());
+          if (!nextSub) {
             return Response.json(
               { error: "订阅参数无效：请填写名称和合法的公网 HTTP(S) 订阅地址" },
               { status: 400 },
             );
           }
-          config.subscriptions[idx] = sub;
-        } else {
-          config.subscriptions.splice(idx, 1);
         }
 
-        await saveConfig(config);
-        pruneCache(config.subscriptions);
-        await saveCache(cache);
-        return Response.json({
-          ...buildListResponse(config),
-          rules: buildRulesResponse(config),
+        const outcome = await updateConfig((config) => {
+          const idx = parseIndex(itemMatch[1]!, config.subscriptions.length);
+          if (idx === null) {
+            return {
+              save: false,
+              result: {
+                changed: false,
+                response: Response.json({ error: "Subscription not found" }, { status: 404 }),
+              },
+            };
+          }
+
+          if (req.method === "PUT" && nextSub) {
+            if (config.subscriptions.some((s, i) => i !== idx && s.url === nextSub.url)) {
+              return {
+                save: false,
+                result: {
+                  changed: false,
+                  response: Response.json({ error: "该订阅地址已存在" }, { status: 400 }),
+                },
+              };
+            }
+            config.subscriptions[idx] = nextSub;
+          } else {
+            config.subscriptions.splice(idx, 1);
+          }
+
+          return {
+            result: {
+              changed: true,
+              response: Response.json({
+                ...buildListResponse(config),
+                rules: buildRulesResponse(config),
+              }),
+            },
+          };
         });
+
+        if (outcome.changed) {
+          const latestConfig = await loadConfig();
+          pruneCache(latestConfig.subscriptions);
+          await saveCache(cache);
+        }
+        return outcome.response;
       } catch (err) {
         console.error("[sub-ok] failed to update subscription:", err);
         return Response.json({ error: "Failed to update subscription" }, { status: 500 });
@@ -726,9 +763,10 @@ const server = Bun.serve({
         await Promise.all(
           config.subscriptions.map((sub) => refreshOne(sub, getSubTtlMs(sub))),
         );
+        const latestConfig = await loadConfig();
         return Response.json({
-          ...buildListResponse(config),
-          rules: buildRulesResponse(config),
+          ...buildListResponse(latestConfig),
+          rules: buildRulesResponse(latestConfig),
         });
       } catch (err) {
         console.error("[sub-ok] failed to refresh subscriptions:", err);
@@ -750,12 +788,14 @@ const server = Bun.serve({
             return Response.json({ error: "正则表达式语法错误" }, { status: 400 });
           }
         }
-        const config = await loadConfig();
-        config.filter = trimmed || undefined;
-        await saveConfig(config);
-        return Response.json({
-          filter: config.filter ?? "",
-          rules: buildRulesResponse(config),
+        return await updateConfig((config) => {
+          config.filter = trimmed || undefined;
+          return {
+            result: Response.json({
+              filter: config.filter ?? "",
+              rules: buildRulesResponse(config),
+            }),
+          };
         });
       } catch (err) {
         console.error("[sub-ok] failed to save filter:", err);
@@ -782,13 +822,19 @@ const server = Bun.serve({
             { status: 400 },
           );
         }
-        const config = await loadConfig();
-        config.rules.push(rule);
-        if (!config.activeRuleUrl) {
-          config.activeRuleUrl = rule.url;
-        }
-        await saveConfig(config);
-        return Response.json(buildRulesResponse(config), { status: 201 });
+        return await updateConfig((config) => {
+          if (config.rules.some((r) => r.url === rule.url)) {
+            return {
+              save: false,
+              result: Response.json({ error: "该规则地址已存在" }, { status: 400 }),
+            };
+          }
+          config.rules.push(rule);
+          if (!config.activeRuleUrl) {
+            config.activeRuleUrl = rule.url;
+          }
+          return { result: Response.json(buildRulesResponse(config), { status: 201 }) };
+        });
       } catch (err) {
         console.error("[sub-ok] failed to add rule:", err);
         return Response.json({ error: "Failed to add rule" }, { status: 500 });
@@ -805,10 +851,10 @@ const server = Bun.serve({
           .filter((line): line is string => typeof line === "string")
           .map((line) => line.trim())
           .filter((line) => line.length > 0);
-        const config = await loadConfig();
-        config.customRules = cleaned.length > 0 ? cleaned : undefined;
-        await saveConfig(config);
-        return Response.json(buildRulesResponse(config));
+        return await updateConfig((config) => {
+          config.customRules = cleaned.length > 0 ? cleaned : undefined;
+          return { result: Response.json(buildRulesResponse(config)) };
+        });
       } catch (err) {
         console.error("[sub-ok] failed to save custom rules:", err);
         return Response.json({ error: "Failed to save custom rules" }, { status: 500 });
@@ -821,14 +867,17 @@ const server = Bun.serve({
         if (typeof body?.activeRuleUrl !== "string") {
           return Response.json({ error: "Invalid activeRuleUrl" }, { status: 400 });
         }
-        const config = await loadConfig();
         const targetUrl = body.activeRuleUrl.trim();
-        if (targetUrl && !config.rules.some((r) => r.url === targetUrl)) {
-          return Response.json({ error: "Rule not found" }, { status: 404 });
-        }
-        config.activeRuleUrl = targetUrl || undefined;
-        await saveConfig(config);
-        return Response.json(buildRulesResponse(config));
+        return await updateConfig((config) => {
+          if (targetUrl && !config.rules.some((r) => r.url === targetUrl)) {
+            return {
+              save: false,
+              result: Response.json({ error: "Rule not found" }, { status: 404 }),
+            };
+          }
+          config.activeRuleUrl = targetUrl || undefined;
+          return { result: Response.json(buildRulesResponse(config)) };
+        });
       } catch (err) {
         console.error("[sub-ok] failed to set active rule:", err);
         return Response.json({ error: "Failed to set active rule" }, { status: 500 });
@@ -844,7 +893,8 @@ const server = Bun.serve({
           return Response.json({ error: "Rule not found" }, { status: 404 });
         }
         await getOrRefreshRule(config.rules[idx]!, true, false);
-        return Response.json(buildRulesResponse(config));
+        const latestConfig = await loadConfig();
+        return Response.json(buildRulesResponse(latestConfig));
       } catch (err) {
         console.error("[sub-ok] failed to refresh rule:", err);
         const message = err instanceof Error && err.message ? err.message : "Failed to refresh rule";
@@ -855,36 +905,65 @@ const server = Bun.serve({
     const ruleItemMatch = url.pathname.match(/^\/api\/rules\/([^/]+)$/);
     if (ruleItemMatch && (req.method === "PUT" || req.method === "DELETE")) {
       try {
-        const config = await loadConfig();
-        const idx = parseIndex(ruleItemMatch[1]!, config.rules.length);
-        if (idx === null) {
-          return Response.json({ error: "Rule not found" }, { status: 404 });
-        }
-
-        const prevUrl = config.rules[idx]!.url;
+        let nextRule: RuleConfig | null = null;
         if (req.method === "PUT") {
-          const rule = parseRuleBody(await req.json());
-          if (!rule) {
+          nextRule = parseRuleBody(await req.json());
+          if (!nextRule) {
             return Response.json(
               { error: "规则参数无效：请填写名称和合法的公网 HTTP(S) 规则地址" },
               { status: 400 },
             );
           }
-          config.rules[idx] = rule;
-          if (config.activeRuleUrl === prevUrl) {
-            config.activeRuleUrl = rule.url;
-          }
-        } else {
-          config.rules.splice(idx, 1);
-          if (config.activeRuleUrl === prevUrl) {
-            config.activeRuleUrl = config.rules[0]?.url;
-          }
         }
 
-        await saveConfig(config);
-        pruneRulesCache(config.rules);
-        await saveRulesCache(rulesCache);
-        return Response.json(buildRulesResponse(config));
+        const outcome = await updateConfig((config) => {
+          const idx = parseIndex(ruleItemMatch[1]!, config.rules.length);
+          if (idx === null) {
+            return {
+              save: false,
+              result: {
+                changed: false,
+                response: Response.json({ error: "Rule not found" }, { status: 404 }),
+              },
+            };
+          }
+
+          const prevUrl = config.rules[idx]!.url;
+          if (req.method === "PUT" && nextRule) {
+            if (config.rules.some((r, i) => i !== idx && r.url === nextRule.url)) {
+              return {
+                save: false,
+                result: {
+                  changed: false,
+                  response: Response.json({ error: "该规则地址已存在" }, { status: 400 }),
+                },
+              };
+            }
+            config.rules[idx] = nextRule;
+            if (config.activeRuleUrl === prevUrl) {
+              config.activeRuleUrl = nextRule.url;
+            }
+          } else {
+            config.rules.splice(idx, 1);
+            if (config.activeRuleUrl === prevUrl) {
+              config.activeRuleUrl = config.rules[0]?.url;
+            }
+          }
+
+          return {
+            result: {
+              changed: true,
+              response: Response.json(buildRulesResponse(config)),
+            },
+          };
+        });
+
+        if (outcome.changed) {
+          const latestConfig = await loadConfig();
+          pruneRulesCache(latestConfig.rules);
+          await saveRulesCache(rulesCache);
+        }
+        return outcome.response;
       } catch (err) {
         console.error("[sub-ok] failed to update rule:", err);
         return Response.json({ error: "Failed to update rule" }, { status: 500 });

@@ -3,6 +3,7 @@ import { existsSync, mkdtempSync, rmSync, statSync, writeFileSync } from "node:f
 import { homedir, tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { atomicWriteFile } from "./cache";
+import { loadConfig, updateConfig } from "./config";
 import { ensureDataDir, getDataDir, getDataFilePath, loadDataDirEnv } from "./paths";
 import {
   buildRunCommand,
@@ -155,5 +156,41 @@ describe("getDataDir & loadDataDirEnv", () => {
     loadDataDirEnv(dir, env);
     expect(env.SUB_OK_PASSWORD).toBe("from-file");
     expect(env.PORT).toBe("5000");
+  });
+});
+
+describe("updateConfig", () => {
+  it("serializes concurrent read-modify-write updates without losing edits", async () => {
+    const dir = createTempDir();
+    const cfgPath = join(dir, "config.json");
+
+    await Promise.all([
+      updateConfig(async (config) => {
+        await new Promise((r) => setTimeout(r, 20));
+        config.subscriptions.push({ name: "SubA", url: "https://example.com/a" });
+        return { result: "a" };
+      }, cfgPath),
+      updateConfig((config) => {
+        config.filter = "HK|JP";
+        return { result: "b" };
+      }, cfgPath),
+    ]);
+
+    const finalCfg = await loadConfig(cfgPath);
+    expect(finalCfg.subscriptions).toEqual([{ name: "SubA", url: "https://example.com/a" }]);
+    expect(finalCfg.filter).toBe("HK|JP");
+  });
+
+  it("does not overwrite config.json when mutator returns save: false", async () => {
+    const dir = createTempDir();
+    const cfgPath = join(dir, "config.json");
+
+    const rejected = await updateConfig((config) => {
+      config.filter = "should-not-persist";
+      return { save: false, result: "rejected" };
+    }, cfgPath);
+
+    expect(rejected).toBe("rejected");
+    expect(existsSync(cfgPath)).toBe(false);
   });
 });
