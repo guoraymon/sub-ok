@@ -18,6 +18,14 @@ import {
   type RuleConfig,
   type Subscription,
 } from "./src/config";
+import {
+  parseDaemonCommand,
+  printLogs,
+  printStatus,
+  printUsage,
+  startDaemon,
+  stopDaemon,
+} from "./src/daemon";
 import indexHtml from "./web/index.html";
 
 const port = Number(process.env.PORT ?? 3000);
@@ -213,6 +221,33 @@ async function ensureStartupPassword(): Promise<void> {
     console.log("[sub-ok] 访问密码已保存到 config.json。");
     return;
   }
+}
+
+const cliCommand = parseDaemonCommand(process.argv.slice(2));
+if (cliCommand.type === "help") {
+  printUsage();
+  process.exit(0);
+}
+if (cliCommand.type === "unknown") {
+  console.error(`[sub-ok] unknown command: ${cliCommand.arg}`);
+  printUsage();
+  process.exit(1);
+}
+if (cliCommand.type === "start") {
+  process.exit(await startDaemon({ ensurePassword: ensureStartupPassword }));
+}
+if (cliCommand.type === "stop") {
+  process.exit(await stopDaemon());
+}
+if (cliCommand.type === "restart") {
+  await stopDaemon();
+  process.exit(await startDaemon({ ensurePassword: ensureStartupPassword }));
+}
+if (cliCommand.type === "status") {
+  process.exit(printStatus());
+}
+if (cliCommand.type === "logs") {
+  process.exit(printLogs(cliCommand.lines));
 }
 
 await ensureStartupPassword();

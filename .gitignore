@@ -37,3 +37,5 @@ report.[0-9]_.[0-9]_.[0-9]_.[0-9]_.json
 config.json
 .cache.json
 .rules-cache.json
+.sub-ok.pid
+.sub-ok.log
