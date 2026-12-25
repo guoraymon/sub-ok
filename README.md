@@ -37,7 +37,7 @@ bun run start
 
 ## 单文件编译与部署
 
-基于 Bun 1.5 单文件可执行编译（内置 Tailwind CSS 打包），支持本地打包及 SSH 远程原子部署：
+基于 Bun 1.5 单文件可执行编译（内置 Tailwind CSS 打包），内置无 `sudo` 后台进程管理，支持本地打包及 SSH 远程原子部署：
 
 ```bash
 # 本地编译单文件到 dist/sub-ok
@@ -45,14 +45,21 @@ bun run build
 # 或通过部署脚本（自动执行 typecheck + test + 编译）
 ./scripts/deploy.sh
 
-# 交叉编译并部署到远程 Linux 服务器（默认 /opt/sub-ok + 自动安装/重启 systemd 服务）
+# 后台运行与管理（在当前工作目录读写 config.json / .sub-ok.pid / .sub-ok.log）
+./dist/sub-ok start       # 后台启动（首次运行若未设密码将交互式引导设置）
+./dist/sub-ok status      # 查看运行状态
+./dist/sub-ok logs -n 50  # 查看最近日志
+./dist/sub-ok restart     # 重启后台进程
+./dist/sub-ok stop        # 停止后台进程
+
+# 交叉编译并部署到远程 Linux 服务器（默认 ~/sub-ok，无需 sudo，自动重启）
 ./scripts/deploy.sh user@your-server
 
-# 指定架构或自定义目录/服务名（设置 SKIP_SYSTEMD=1 可跳过 systemd）
-TARGET=bun-linux-arm64 SERVICE_NAME=sub-ok ./scripts/deploy.sh user@your-server /opt/sub-ok
+# 指定架构或自定义远程目录
+TARGET=bun-linux-arm64 ./scripts/deploy.sh user@your-server /path/to/sub-ok
 ```
 
-> 注意：服务默认在当前工作目录下读写 `config.json`、`.cache.json` 和 `.rules-cache.json`，使用 systemd 托管时请确保在 Unit 文件中设置 `WorkingDirectory=/opt/sub-ok`。
+> 提示：直接运行 `./dist/sub-ok`（或 `./dist/sub-ok run`）会保持前台运行，适合开发调试、Docker 或自行配合 systemd 使用。远程部署目录如存在 `.env` 文件，重启时会自动加载其中的环境变量（如 `PORT`、`SUB_OK_PASSWORD`）。
 
 ## 开发与测试
 

@@ -6,19 +6,16 @@ set -euo pipefail
 #     ./scripts/deploy.sh
 #     TARGET=bun-linux-x64 ./scripts/deploy.sh
 #
-#   Build & deploy to remote server via SSH (default /opt/sub-ok + systemd):
+#   Build & deploy to remote server via SSH (default ~/sub-ok, no sudo required):
 #     ./scripts/deploy.sh ubuntu@100.64.1.1
-#     ./scripts/deploy.sh ubuntu@100.64.1.1 /opt/sub-ok
-#     TARGET=bun-linux-arm64 SERVICE_NAME=sub-ok ./scripts/deploy.sh ubuntu@100.64.1.1
-#     SKIP_SYSTEMD=1 ./scripts/deploy.sh ubuntu@100.64.1.1
+#     ./scripts/deploy.sh ubuntu@100.64.1.1 /path/to/sub-ok
+#     TARGET=bun-linux-arm64 ./scripts/deploy.sh ubuntu@100.64.1.1
 
 REMOTE_HOST="${1:-}"
-REMOTE_DIR="${2:-/opt/sub-ok}"
+REMOTE_DIR="${2:-}"
 OUT_DIR="dist"
 OUT_FILE="${OUT_DIR}/sub-ok"
 TARGET="${TARGET:-}"
-SERVICE_NAME="${SERVICE_NAME:-sub-ok}"
-SKIP_SYSTEMD="${SKIP_SYSTEMD:-0}"
 
 if [[ -n "$REMOTE_HOST" && -z "$TARGET" ]]; then
   TARGET="bun-linux-x64"
@@ -42,70 +39,40 @@ chmod +x "$OUT_FILE"
 if [[ -z "$REMOTE_HOST" ]]; then
   echo ""
   echo "Run locally:"
-  echo "  SUB_OK_PASSWORD=your-password ./${OUT_FILE}"
+  echo "  ./${OUT_FILE} start    # start in background"
+  echo "  ./${OUT_FILE} status   # check status"
+  echo "  ./${OUT_FILE} logs     # view logs"
+  echo "  ./${OUT_FILE} stop     # stop background process"
   exit 0
 fi
 
+if [[ -z "$REMOTE_DIR" ]]; then
+  REMOTE_DIR="$(ssh "$REMOTE_HOST" 'printf %s "$HOME/sub-ok"')"
+fi
+
 echo "==> Preparing ${REMOTE_HOST}:${REMOTE_DIR}..."
-REMOTE_USER="$(ssh "$REMOTE_HOST" "id -un")"
-ssh "$REMOTE_HOST" "
-  if [[ ! -d '${REMOTE_DIR}' ]]; then
-    mkdir -p '${REMOTE_DIR}' 2>/dev/null || { sudo mkdir -p '${REMOTE_DIR}' && sudo chown -R '${REMOTE_USER}:${REMOTE_USER}' '${REMOTE_DIR}'; }
-  elif [[ ! -w '${REMOTE_DIR}' ]]; then
-    sudo chown -R '${REMOTE_USER}:${REMOTE_USER}' '${REMOTE_DIR}'
-  fi
-"
+ssh "$REMOTE_HOST" "mkdir -p '${REMOTE_DIR}'"
 
 echo "==> Uploading binary to ${REMOTE_HOST}:${REMOTE_DIR}..."
 scp "$OUT_FILE" "${REMOTE_HOST}:${REMOTE_DIR}/sub-ok.new"
 ssh "$REMOTE_HOST" "chmod +x '${REMOTE_DIR}/sub-ok.new' && mv '${REMOTE_DIR}/sub-ok.new' '${REMOTE_DIR}/sub-ok'"
 
-if [[ "$SKIP_SYSTEMD" != "1" ]]; then
-  UNIT_PATH="/etc/systemd/system/${SERVICE_NAME}.service"
-  echo "==> Configuring systemd service: ${SERVICE_NAME}"
-  ssh "$REMOTE_HOST" "
-    if [[ ! -f '${UNIT_PATH}' ]]; then
-      sudo tee '${UNIT_PATH}' >/dev/null <<'EOF'
-[Unit]
-Description=sub-ok subscription aggregator
-After=network-online.target
-Wants=network-online.target
-
-[Service]
-Type=simple
-User=${REMOTE_USER}
-WorkingDirectory=${REMOTE_DIR}
-EnvironmentFile=-${REMOTE_DIR}/.env
-ExecStart=${REMOTE_DIR}/sub-ok
-Restart=on-failure
-RestartSec=5
-
-[Install]
-WantedBy=multi-user.target
-EOF
-      sudo systemctl daemon-reload
-      sudo systemctl enable '${SERVICE_NAME}'
-    fi
-  "
-
-  HAS_PASSWORD="$(ssh "$REMOTE_HOST" "
-    if grep -q '\"password\"' '${REMOTE_DIR}/config.json' 2>/dev/null || grep -q '^SUB_OK_PASSWORD=' '${REMOTE_DIR}/.env' 2>/dev/null; then
-      echo 1
-    else
-      echo 0
-    fi
-  ")"
-
-  if [[ "$HAS_PASSWORD" == "1" ]]; then
-    echo "==> Restarting systemd service: ${SERVICE_NAME}"
-    ssh "$REMOTE_HOST" "sudo systemctl restart '${SERVICE_NAME}' && sudo systemctl status '${SERVICE_NAME}' --no-pager -l"
+HAS_PASSWORD="$(ssh "$REMOTE_HOST" "
+  if grep -q '\"password\"' '${REMOTE_DIR}/config.json' 2>/dev/null || grep -q '^SUB_OK_PASSWORD=' '${REMOTE_DIR}/.env' 2>/dev/null; then
+    echo 1
   else
-    echo ""
-    echo "==> Service installed (${SERVICE_NAME}), but no password is set yet."
-    echo "    Set a password first, then start the service:"
-    echo "      ssh ${REMOTE_HOST} 'cd ${REMOTE_DIR} && ./sub-ok'   # interactive setup, then Ctrl+C"
-    echo "      ssh ${REMOTE_HOST} 'sudo systemctl start ${SERVICE_NAME}'"
+    echo 0
   fi
+")"
+
+if [[ "$HAS_PASSWORD" == "1" ]]; then
+  echo "==> Restarting sub-ok on ${REMOTE_HOST}..."
+  ssh "$REMOTE_HOST" "cd '${REMOTE_DIR}' && set -a && [[ -f .env ]] && . ./.env; set +a; ./sub-ok restart"
+else
+  echo ""
+  echo "==> Binary deployed to ${REMOTE_HOST}:${REMOTE_DIR}, but no password is set yet."
+  echo "    Run interactive setup and start in background:"
+  echo "      ssh -t ${REMOTE_HOST} 'cd ${REMOTE_DIR} && ./sub-ok start'"
 fi
 
 echo "==> Deploy complete."
