@@ -52,7 +52,6 @@ bun run start
 - `PORT`：服务监听端口（默认 `3000`）
 - `SUB_OK_HOME`：数据与配置目录（默认 `~/.sub-ok`，存放 `config.json`、`.cache.json`、`.rules-cache.json`、`.sub-ok.pid`、`.sub-ok.log`）
 - `SUB_OK_PASSWORD`：管理面板访问密码（优先级高于 `config.json` 中的 `password`）。若未通过环境变量或 `config.json` 配置密码，交互式终端启动时会提示通过命令行设置并保存到 `config.json`；非交互式环境下会直接拒绝启动。
-- `TRUST_PROXY`：设为 `1` 或 `true` 时，登录限流将信任反向代理传入的 `X-Forwarded-For` 客户端 IP（默认关闭，仅在置于受信任反代后方时开启）。
 
 ## 单文件编译与运行
 

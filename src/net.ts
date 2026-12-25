@@ -48,6 +48,23 @@ export function isPrivateIp(ip: string): boolean {
   return false;
 }
 
+export function isLoopbackIp(rawIp: string): boolean {
+  const ip = rawIp.trim().toLowerCase().replace(/^\[|\]$/g, "").split("%")[0] ?? "";
+  if (!ip) return false;
+  if (ip === "::1") return true;
+  if (ip.startsWith("::ffff:")) {
+    const mapped = ip.slice("::ffff:".length);
+    if (isIP(mapped) === 4) return mapped.startsWith("127.");
+    const hexMatch = mapped.match(/^([0-9a-f]{1,4}):([0-9a-f]{1,4})$/);
+    if (hexMatch) {
+      const hi = Number.parseInt(hexMatch[1]!, 16);
+      return ((hi >> 8) & 0xff) === 127;
+    }
+    return false;
+  }
+  return isIP(ip) === 4 && ip.startsWith("127.");
+}
+
 export function validateExternalUrl(rawUrl: string): URL | null {
   let parsed: URL;
   try {

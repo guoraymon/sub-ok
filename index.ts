@@ -1,6 +1,6 @@
 import { createHash, createHmac, timingSafeEqual } from "node:crypto";
 import { fetchSubscription } from "./src/aggregator";
-import { validateExternalUrl } from "./src/net";
+import { isLoopbackIp, validateExternalUrl } from "./src/net";
 import { loadCache, saveCache, type CacheStore, type SubCacheItem } from "./src/cache";
 import { parseProxies, parseProxyUri } from "./src/clash/proxy";
 import {
@@ -32,14 +32,18 @@ import indexHtml from "./web/index.html";
 
 loadDataDirEnv();
 
-const port = Number(process.env.PORT ?? 3000);
+const rawPort = process.env.PORT?.trim();
+const port = rawPort ? Number(rawPort) : 3000;
+if (!Number.isInteger(port) || port < 1 || port > 65535) {
+  console.error(`[sub-ok] 无效的 PORT 环境变量: ${rawPort}`);
+  process.exit(1);
+}
 const DEFAULT_SUB_TTL_MIN = 10;
 const DEFAULT_RULE_TTL_HOURS = 24;
 const AUTH_COOKIE_NAME = "sub_ok_auth";
 const LOGIN_MAX_ATTEMPTS = 5;
 const LOGIN_WINDOW_MS = 15 * 60 * 1000;
 const MAX_LOGIN_ATTEMPT_ENTRIES = 1000;
-const TRUST_PROXY = process.env.TRUST_PROXY === "1" || process.env.TRUST_PROXY?.toLowerCase() === "true";
 const loginAttempts = new Map<string, { count: number; resetAt: number }>();
 
 function getPassword(config: Config): string | undefined {
@@ -64,8 +68,12 @@ function safeEqual(a: string, b: string): boolean {
   return timingSafeEqual(hashA, hashB);
 }
 
-function isHttpsRequest(req: Request, url: URL): boolean {
+type RequestIpResolver = { requestIP: (req: Request) => { address: string } | null };
+
+function isHttpsRequest(req: Request, url: URL, server?: RequestIpResolver): boolean {
   if (url.protocol === "https:") return true;
+  const socketIp = server?.requestIP(req)?.address;
+  if (!socketIp || !isLoopbackIp(socketIp)) return false;
   const forwardedProto = req.headers.get("x-forwarded-proto")?.split(",")[0]?.trim().toLowerCase();
   return forwardedProto === "https";
 }
@@ -82,12 +90,13 @@ function buildAuthCookie(value: string, maxAge: number, secure: boolean): string
   return parts.join("; ");
 }
 
-function getClientIp(req: Request, server?: { requestIP: (req: Request) => { address: string } | null }): string {
-  if (TRUST_PROXY) {
+function getClientIp(req: Request, server?: RequestIpResolver): string {
+  const socketIp = server?.requestIP(req)?.address;
+  if (socketIp && isLoopbackIp(socketIp)) {
     const forwarded = req.headers.get("x-forwarded-for")?.split(",")[0]?.trim();
     if (forwarded) return forwarded;
   }
-  return server?.requestIP(req)?.address ?? "unknown";
+  return socketIp ?? "unknown";
 }
 
 function pruneLoginAttempts(now: number): void {
@@ -143,8 +152,6 @@ function isAuthorized(req: Request, url: URL, password: string | undefined, allo
     const queryToken = url.searchParams.get("token");
     if (queryToken && safeEqual(queryToken, deriveSubToken(password))) return true;
   }
-  const auth = req.headers.get("authorization");
-  if (auth?.startsWith("Bearer ") && safeEqual(auth.slice(7), password)) return true;
   const cookie = getCookie(req, AUTH_COOKIE_NAME);
   if (cookie && safeEqual(cookie, deriveSessionToken(password))) return true;
   return false;
@@ -160,7 +167,7 @@ async function readPasswordFromTty(promptText: string): Promise<string> {
 
     let value = "";
     const onData = (chunk: Buffer) => {
-      const str = chunk.toString("utf8");
+      const str = chunk.toString("utf8").replace(/\x1b(?:\[[0-9;?]*[ -/]*[@-~]|O[A-Za-z])/g, "");
       for (const ch of str) {
         if (ch === "\u0003") {
           // Ctrl+C
@@ -511,6 +518,13 @@ const server = Bun.serve({
   async fetch(req, srv) {
     const url = new URL(req.url);
 
+    if (url.pathname.startsWith("/api/") && req.method !== "GET" && req.method !== "HEAD") {
+      const fetchSite = req.headers.get("sec-fetch-site");
+      if (fetchSite && fetchSite !== "same-origin" && fetchSite !== "none") {
+        return Response.json({ error: "Forbidden" }, { status: 403 });
+      }
+    }
+
     if (url.pathname === "/api/auth/status" && req.method === "GET") {
       try {
         const config = await loadConfig();
@@ -554,7 +568,7 @@ const server = Bun.serve({
           { ok: true },
           {
             headers: {
-              "set-cookie": buildAuthCookie(sessionToken, 2592000, isHttpsRequest(req, url)),
+              "set-cookie": buildAuthCookie(sessionToken, 2592000, isHttpsRequest(req, url, srv)),
             },
           },
         );
@@ -568,7 +582,7 @@ const server = Bun.serve({
         { ok: true },
         {
           headers: {
-            "set-cookie": buildAuthCookie("", 0, isHttpsRequest(req, url)),
+            "set-cookie": buildAuthCookie("", 0, isHttpsRequest(req, url, srv)),
           },
         },
       );

@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { validateExternalUrl } from "../net";
+import { isLoopbackIp, validateExternalUrl } from "../net";
 import { decodeBase64Flexible, parseProxies, parseProxyUri, parseVlessUri } from "./proxy";
 import { parseAclIni, parseRulesetLine } from "./rules";
 import { buildClashYaml } from "./yaml";
@@ -177,5 +177,16 @@ describe("validateExternalUrl", () => {
       expect(validateExternalUrl(url)).toBeNull();
     }
     expect(validateExternalUrl("https://example.com/sub")).not.toBeNull();
+  });
+});
+
+describe("isLoopbackIp", () => {
+  test("detects IPv4, IPv6, and IPv4-mapped loopback addresses", () => {
+    for (const ip of ["127.0.0.1", "127.0.0.2", "::1", "[::1]", "::ffff:127.0.0.1", "::ffff:7f00:1"]) {
+      expect(isLoopbackIp(ip)).toBe(true);
+    }
+    for (const ip of ["192.168.1.1", "10.0.0.1", "8.8.8.8", "::ffff:192.168.1.1", ""]) {
+      expect(isLoopbackIp(ip)).toBe(false);
+    }
   });
 });
