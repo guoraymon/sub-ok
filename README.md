@@ -14,6 +14,24 @@
 - 支持多套 ACL4SSR 分流规则（含 `clash-classic:`、`clash-domain:`、`clash-ipcidr:`）及自定义规则
 - 支持管理面板密码保护，使用 HMAC 派生只读订阅 Token（`/sub?token=...`）与会话 Cookie
 
+## 一键安装
+
+Linux（x64）和 macOS（Apple Silicon）可直接安装预编译单文件（无需 `sudo`，默认安装到 `~/.local/bin/sub-ok`）：
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/guoraymon/sub-ok/main/install.sh | sh
+```
+
+安装后直接后台启动：
+
+```bash
+sub-ok start       # 首次运行将交互式引导设置管理面板密码并后台启动
+sub-ok status      # 查看运行状态
+sub-ok logs -n 50  # 查看最近日志
+sub-ok restart     # 重启后台进程
+sub-ok stop        # 停止后台进程
+```
+
 ## 快速开始
 
 ```bash
