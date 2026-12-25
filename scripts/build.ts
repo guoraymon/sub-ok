@@ -1,13 +1,6 @@
 import tailwind from "bun-plugin-tailwind";
 
 const outfile = process.env.OUTFILE || "dist/sub-ok";
-const target = process.env.TARGET as
-  | "bun-linux-x64"
-  | "bun-linux-arm64"
-  | "bun-darwin-arm64"
-  | "bun-darwin-x64"
-  | "bun-windows-x64"
-  | undefined;
 
 const result = await Bun.build({
   entrypoints: ["./index.ts"],
@@ -15,8 +8,9 @@ const result = await Bun.build({
   minify: true,
   compile: {
     outfile,
-    ...(target ? { target } : {}),
-  },
+    aot: true,
+    trim: true,
+  } as Parameters<typeof Bun.build>[0]["compile"],
 });
 
 if (!result.success) {

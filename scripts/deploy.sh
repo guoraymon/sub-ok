@@ -2,24 +2,17 @@
 set -euo pipefail
 
 # Usage:
-#   Local single-file build:
+#   Local single-file build (AOT + trim):
 #     ./scripts/deploy.sh
-#     TARGET=bun-linux-x64 ./scripts/deploy.sh
 #
-#   Build & deploy to remote server via SSH (default ~/sub-ok, no sudo required):
+#   Build & deploy to remote server via SSH (same platform, default ~/sub-ok, no sudo):
 #     ./scripts/deploy.sh ubuntu@100.64.1.1
 #     ./scripts/deploy.sh ubuntu@100.64.1.1 /path/to/sub-ok
-#     TARGET=bun-linux-arm64 ./scripts/deploy.sh ubuntu@100.64.1.1
 
 REMOTE_HOST="${1:-}"
 REMOTE_DIR="${2:-}"
 OUT_DIR="dist"
 OUT_FILE="${OUT_DIR}/sub-ok"
-TARGET="${TARGET:-}"
-
-if [[ -n "$REMOTE_HOST" && -z "$TARGET" ]]; then
-  TARGET="bun-linux-x64"
-fi
 
 echo "==> Running typecheck and tests..."
 bun run typecheck
@@ -27,13 +20,8 @@ bun test
 
 mkdir -p "$OUT_DIR"
 
-if [[ -n "$TARGET" ]]; then
-  echo "==> Compiling single executable for target: ${TARGET}"
-else
-  echo "==> Compiling single executable for current platform"
-fi
-
-OUTFILE="$OUT_FILE" TARGET="$TARGET" bun scripts/build.ts
+echo "==> Compiling single executable (AOT + trim)..."
+OUTFILE="$OUT_FILE" bun scripts/build.ts
 chmod +x "$OUT_FILE"
 
 if [[ -z "$REMOTE_HOST" ]]; then

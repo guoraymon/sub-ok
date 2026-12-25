@@ -52,11 +52,11 @@ bun run build
 ./dist/sub-ok restart     # 重启后台进程
 ./dist/sub-ok stop        # 停止后台进程
 
-# 交叉编译并部署到远程 Linux 服务器（默认 ~/sub-ok，无需 sudo，自动重启）
+# 部署到同架构远程服务器（默认 ~/sub-ok，无需 sudo，自动重启）
 ./scripts/deploy.sh user@your-server
 
-# 指定架构或自定义远程目录
-TARGET=bun-linux-arm64 ./scripts/deploy.sh user@your-server /path/to/sub-ok
+# 自定义远程目录
+./scripts/deploy.sh user@your-server /path/to/sub-ok
 ```
 
 > 提示：直接运行 `./dist/sub-ok`（或 `./dist/sub-ok run`）会保持前台运行，适合开发调试、Docker 或自行配合 systemd 使用。远程部署目录如存在 `.env` 文件，重启时会自动加载其中的环境变量（如 `PORT`、`SUB_OK_PASSWORD`）。
