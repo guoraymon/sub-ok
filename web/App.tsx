@@ -77,12 +77,23 @@ const SUPPORTED_RULE_TYPES = new Set([
   "MATCH",
 ]);
 
+const NO_RESOLVE_RULE_TYPES = new Set([
+  "IP-CIDR",
+  "IP-CIDR6",
+  "SRC-IP-CIDR",
+  "GEOIP",
+  "IP-ASN",
+]);
+
 const BUILTIN_RULE_TARGETS = ["DIRECT", "REJECT", "REJECT-DROP", "PASS"];
 
 const FILTER_PRESETS: { label: string; pattern: string }[] = [
   { label: "常用地区", pattern: "香港|日本|新加坡|美国|台湾|HK|JP|SG|US|TW" },
   { label: "排除信息节点", pattern: "^(?!.*(到期|剩余|流量|官网|套餐|重置|群组)).*$" },
-  { label: "排除高倍率", pattern: "^(?!.*([2-9](\\.\\d+)?x|×[2-9]|[2-9]倍)).*$" },
+  {
+    label: "排除高倍率",
+    pattern: "^(?!.*((?:[2-9]|[1-9]\\d+)(?:\\.\\d+)?[xX]|×(?:[2-9]|[1-9]\\d+)(?:\\.\\d+)?|(?:[2-9]|[1-9]\\d+)(?:\\.\\d+)?倍)).*$",
+  },
 ];
 
 type FilterViewTab = "all" | "matched" | "excluded";
@@ -686,6 +697,13 @@ export function App() {
         continue;
       }
       const hasNoResolve = parts.at(-1) === "no-resolve";
+      if (hasNoResolve && !NO_RESOLVE_RULE_TYPES.has(type)) {
+        warnings.push({
+          lineNo: i + 1,
+          message: `规则类型「${type}」不支持 no-resolve（仅 IP / GEOIP 规则可用，生成 YAML 时将被跳过）`,
+        });
+        continue;
+      }
       if (type === "MATCH") {
         if (parts.length !== 2 || !parts[1]) {
           warnings.push({
@@ -1229,13 +1247,12 @@ export function App() {
                       onClick={() => handleSelectActiveRule(isActive ? "" : rule.url)}
                       className={`cursor-pointer ${isActive ? "bg-primary/5 hover:bg-primary/10" : ""}`}
                     >
-                      <TableCell onClick={(e) => e.stopPropagation()}>
+                      <TableCell>
                         <input
                           type="radio"
                           name="active-rule"
                           checked={isActive}
                           onChange={() => {}}
-                          onClick={() => handleSelectActiveRule(isActive ? "" : rule.url)}
                           className="h-4 w-4 cursor-pointer accent-primary"
                           aria-label={isActive ? `取消启用 ${rule.name}` : `启用 ${rule.name}`}
                           title={isActive ? "点击取消启用" : "点击启用该分流规则"}

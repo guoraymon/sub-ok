@@ -9,6 +9,8 @@ interface DialogProps {
 }
 
 export function Dialog({ open, onOpenChange, children }: DialogProps) {
+  const backdropMouseDownRef = React.useRef(false);
+
   React.useEffect(() => {
     if (!open) return;
     const onKeyDown = (e: KeyboardEvent) => {
@@ -23,13 +25,20 @@ export function Dialog({ open, onOpenChange, children }: DialogProps) {
   return (
     <div
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4"
-      onClick={() => onOpenChange(false)}
+      onMouseDown={(e) => {
+        backdropMouseDownRef.current = e.target === e.currentTarget;
+      }}
+      onClick={(e) => {
+        if (e.target === e.currentTarget && backdropMouseDownRef.current) {
+          onOpenChange(false);
+        }
+        backdropMouseDownRef.current = false;
+      }}
     >
       <div
         role="dialog"
         aria-modal="true"
         className="relative w-full max-w-lg rounded-lg border bg-background p-6 shadow-lg"
-        onClick={(e) => e.stopPropagation()}
       >
         <button
           type="button"
