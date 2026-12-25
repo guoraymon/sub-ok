@@ -1,4 +1,4 @@
-import { mkdir, rename, unlink } from "node:fs/promises";
+import { chmod, mkdir, rename, unlink } from "node:fs/promises";
 import { dirname } from "node:path";
 import { getDataFilePath } from "./paths";
 
@@ -42,10 +42,11 @@ export function atomicWriteFile(path: string, content: string): Promise<void> {
   const next = prev
     .catch(() => {})
     .then(async () => {
-      await mkdir(dirname(path), { recursive: true });
+      await mkdir(dirname(path), { recursive: true, mode: 0o700 });
       const tmpPath = `${path}.${process.pid}.${Date.now()}.${Math.random().toString(36).slice(2)}.tmp`;
       try {
         await Bun.write(tmpPath, content);
+        await chmod(tmpPath, 0o600).catch(() => {});
         await rename(tmpPath, path);
       } catch (err) {
         await unlink(tmpPath).catch(() => {});

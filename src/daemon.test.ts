@@ -1,12 +1,15 @@
 import { afterEach, describe, expect, it } from "bun:test";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { getDataDir, getDataFilePath } from "./paths";
+import { atomicWriteFile } from "./cache";
+import { ensureDataDir, getDataDir, getDataFilePath } from "./paths";
 import {
   buildRunCommand,
+  cleanupOwnPidFile,
   getPidPath,
   getRunningPid,
+  isSubOkCommand,
   parseDaemonCommand,
   readPidFile,
   readTailLines,
@@ -71,17 +74,41 @@ describe("buildRunCommand", () => {
 });
 
 describe("PID & log helpers", () => {
-  it("detects current process as running and cleans up stale pid", () => {
+  it("detects verified process as running and cleans up stale or unrelated pid", () => {
     const dir = createTempDir();
     const pidPath = getPidPath(dir);
 
     writePidFile(pidPath, process.pid);
-    expect(getRunningPid(dir)).toBe(process.pid);
+    expect(getRunningPid(dir, () => true)).toBe(process.pid);
 
-    // Non-existent high PID should be treated as stale and cleaned up
-    writePidFile(pidPath, 999999);
-    expect(getRunningPid(dir)).toBeNull();
+    // Unrelated process (verifyProcess returns false) should be treated as stale and cleaned up
+    expect(getRunningPid(dir, () => false)).toBeNull();
     expect(readPidFile(pidPath)).toBeNull();
+
+    // cleanupOwnPidFile only removes PID file when it matches process.pid
+    writePidFile(pidPath, process.pid + 1);
+    cleanupOwnPidFile(dir);
+    expect(readPidFile(pidPath)).toBe(process.pid + 1);
+    writePidFile(pidPath, process.pid);
+    cleanupOwnPidFile(dir);
+    expect(readPidFile(pidPath)).toBeNull();
+  });
+
+  it("matches sub-ok process command lines accurately", () => {
+    expect(isSubOkCommand("/Users/me/.local/bin/sub-ok run")).toBe(true);
+    expect(isSubOkCommand("/usr/local/bin/bun /app/index.ts run")).toBe(true);
+    expect(isSubOkCommand("/usr/sbin/sshd -D")).toBe(false);
+    expect(isSubOkCommand(null)).toBe(false);
+  });
+
+  it("sets restrictive permissions on data dir and written files", async () => {
+    const dir = join(createTempDir(), "nested-sub-ok");
+    ensureDataDir(dir);
+    expect(statSync(dir).mode & 0o777).toBe(0o700);
+
+    const cfgPath = join(dir, "config.json");
+    await atomicWriteFile(cfgPath, '{"subscriptions":[]}\n');
+    expect(statSync(cfgPath).mode & 0o777).toBe(0o600);
   });
 
   it("reads last N lines of log file", () => {

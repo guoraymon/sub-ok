@@ -19,6 +19,7 @@ import {
   type Subscription,
 } from "./src/config";
 import {
+  cleanupOwnPidFile,
   parseDaemonCommand,
   printLogs,
   printStatus,
@@ -878,3 +879,11 @@ const server = Bun.serve({
 });
 
 console.log(`sub-ok listening on http://localhost:${server.port}/sub`);
+
+const handleShutdown = () => {
+  cleanupOwnPidFile();
+  server.stop();
+  process.exit(0);
+};
+process.on("SIGTERM", handleShutdown);
+process.on("SIGINT", handleShutdown);

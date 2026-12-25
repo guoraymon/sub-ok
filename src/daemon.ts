@@ -1,5 +1,13 @@
-import { spawn } from "node:child_process";
-import { closeSync, existsSync, openSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
+import { spawn, spawnSync } from "node:child_process";
+import {
+  chmodSync,
+  closeSync,
+  existsSync,
+  openSync,
+  readFileSync,
+  unlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { resolve } from "node:path";
 import { ensureDataDir, getDataDir } from "./paths";
 
@@ -78,7 +86,12 @@ export function readPidFile(pidPath: string): number | null {
 }
 
 export function writePidFile(pidPath: string, pid: number): void {
-  writeFileSync(pidPath, `${pid}\n`, "utf8");
+  writeFileSync(pidPath, `${pid}\n`, { encoding: "utf8", mode: 0o600 });
+  try {
+    chmodSync(pidPath, 0o600);
+  } catch {
+    // ignore chmod errors
+  }
 }
 
 export function removePidFile(pidPath: string): void {
@@ -89,24 +102,61 @@ export function removePidFile(pidPath: string): void {
   }
 }
 
+export function cleanupOwnPidFile(dataDir: string = getDataDir()): void {
+  const pidPath = getPidPath(dataDir);
+  if (readPidFile(pidPath) === process.pid) {
+    removePidFile(pidPath);
+  }
+}
+
 export function isProcessAlive(pid: number): boolean {
   try {
     process.kill(pid, 0);
     return true;
-  } catch (err) {
-    const code = (err as NodeJS.ErrnoException).code;
-    return code === "EPERM";
+  } catch {
+    return false;
   }
 }
 
-export function getRunningPid(dataDir: string = getDataDir()): number | null {
+export function getProcessCommand(pid: number): string | null {
+  if (process.platform === "linux") {
+    try {
+      const raw = readFileSync(`/proc/${pid}/cmdline`, "utf8");
+      const cmd = raw.replace(/\0+/g, " ").trim();
+      if (cmd) return cmd;
+    } catch {
+      return null;
+    }
+  }
+  const res = spawnSync("ps", ["-p", String(pid), "-o", "command="], {
+    encoding: "utf8",
+  });
+  if (res.status !== 0) return null;
+  const cmd = (res.stdout ?? "").trim();
+  return cmd || null;
+}
+
+export function isSubOkCommand(command: string | null): boolean {
+  if (!command) return false;
+  return /(?:^|[\s/\\])sub-ok(?:$|[\s])|(?:^|[\s/\\])index\.ts(?:$|[\s])/.test(command);
+}
+
+export function isSubOkProcess(pid: number): boolean {
+  if (!isProcessAlive(pid)) return false;
+  return isSubOkCommand(getProcessCommand(pid));
+}
+
+export function getRunningPid(
+  dataDir: string = getDataDir(),
+  verifyProcess: (pid: number) => boolean = isSubOkProcess,
+): number | null {
   const pidPath = getPidPath(dataDir);
   const pid = readPidFile(pidPath);
   if (pid === null) {
     removePidFile(pidPath);
     return null;
   }
-  if (!isProcessAlive(pid)) {
+  if (!verifyProcess(pid)) {
     removePidFile(pidPath);
     return null;
   }
@@ -147,7 +197,12 @@ export async function startDaemon(options: {
   }
 
   const { command, args } = buildRunCommand();
-  const logFd = openSync(logPath, "a");
+  const logFd = openSync(logPath, "a", 0o600);
+  try {
+    chmodSync(logPath, 0o600);
+  } catch {
+    // ignore chmod errors
+  }
   let child;
   try {
     child = spawn(command, args, {
@@ -205,7 +260,7 @@ export async function stopDaemon(options: {
     process.kill(pid, "SIGTERM");
   } catch (err) {
     const code = (err as NodeJS.ErrnoException).code;
-    if (code === "ESRCH") {
+    if (code === "ESRCH" || code === "EPERM") {
       removePidFile(pidPath);
       console.log("[sub-ok] not running");
       return 0;
