@@ -35,15 +35,13 @@ bun run start
 - `SUB_OK_PASSWORD`：管理面板访问密码（优先级高于 `config.json` 中的 `password`）。若未通过环境变量或 `config.json` 配置密码，交互式终端启动时会提示通过命令行设置并保存到 `config.json`；非交互式环境下会直接拒绝启动。
 - `TRUST_PROXY`：设为 `1` 或 `true` 时，登录限流将信任反向代理传入的 `X-Forwarded-For` 客户端 IP（默认关闭，仅在置于受信任反代后方时开启）。
 
-## 单文件编译与部署
+## 单文件编译与运行
 
-基于 Bun 1.5 单文件可执行编译（内置 Tailwind CSS 打包），内置无 `sudo` 后台进程管理，支持本地打包及 SSH 远程原子部署：
+基于 Bun 1.5 单文件 AOT + Trim 编译（内置 Tailwind CSS 打包）与无 `sudo` 后台进程管理：
 
 ```bash
 # 本地编译单文件到 dist/sub-ok
 bun run build
-# 或通过部署脚本（自动执行 typecheck + test + 编译）
-./scripts/deploy.sh
 
 # 后台运行与管理（在当前工作目录读写 config.json / .sub-ok.pid / .sub-ok.log）
 ./dist/sub-ok start       # 后台启动（首次运行若未设密码将交互式引导设置）
@@ -51,15 +49,9 @@ bun run build
 ./dist/sub-ok logs -n 50  # 查看最近日志
 ./dist/sub-ok restart     # 重启后台进程
 ./dist/sub-ok stop        # 停止后台进程
-
-# 部署到同架构远程服务器（默认 ~/sub-ok，无需 sudo，自动重启）
-./scripts/deploy.sh user@your-server
-
-# 自定义远程目录
-./scripts/deploy.sh user@your-server /path/to/sub-ok
 ```
 
-> 提示：直接运行 `./dist/sub-ok`（或 `./dist/sub-ok run`）会保持前台运行，适合开发调试、Docker 或自行配合 systemd 使用。远程部署目录如存在 `.env` 文件，重启时会自动加载其中的环境变量（如 `PORT`、`SUB_OK_PASSWORD`）。
+> 提示：直接运行 `./dist/sub-ok`（或 `./dist/sub-ok run`）会保持前台运行，适合开发调试、Docker 或自行配合 `launchd` / `systemd --user` 使用。
 
 ## 开发与测试
 
