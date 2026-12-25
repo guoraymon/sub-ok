@@ -74,5 +74,6 @@ jobs:
         run: |
           TAG="${GITHUB_REF_NAME}"
           gh release create "$TAG" release-assets/* \
+            --repo "${GITHUB_REPOSITORY}" \
             --title "$TAG" \
             --generate-notes
