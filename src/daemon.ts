@@ -1,6 +1,7 @@
 import { spawn } from "node:child_process";
 import { closeSync, existsSync, openSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
+import { ensureDataDir, getDataDir } from "./paths";
 
 export const PID_FILENAME = ".sub-ok.pid";
 export const LOG_FILENAME = ".sub-ok.log";
@@ -57,12 +58,12 @@ export function buildRunCommand(
   return { command: execPath, args: [entry, "run"] };
 }
 
-export function getPidPath(cwd: string = process.cwd()): string {
-  return resolve(cwd, PID_FILENAME);
+export function getPidPath(dataDir: string = getDataDir()): string {
+  return resolve(dataDir, PID_FILENAME);
 }
 
-export function getLogPath(cwd: string = process.cwd()): string {
-  return resolve(cwd, LOG_FILENAME);
+export function getLogPath(dataDir: string = getDataDir()): string {
+  return resolve(dataDir, LOG_FILENAME);
 }
 
 export function readPidFile(pidPath: string): number | null {
@@ -98,8 +99,8 @@ export function isProcessAlive(pid: number): boolean {
   }
 }
 
-export function getRunningPid(cwd: string = process.cwd()): number | null {
-  const pidPath = getPidPath(cwd);
+export function getRunningPid(dataDir: string = getDataDir()): number | null {
+  const pidPath = getPidPath(dataDir);
   const pid = readPidFile(pidPath);
   if (pid === null) {
     removePidFile(pidPath);
@@ -128,14 +129,14 @@ function sleep(ms: number): Promise<void> {
 }
 
 export async function startDaemon(options: {
-  cwd?: string;
+  dataDir?: string;
   ensurePassword?: () => Promise<void>;
 } = {}): Promise<number> {
-  const cwd = options.cwd ?? process.cwd();
-  const pidPath = getPidPath(cwd);
-  const logPath = getLogPath(cwd);
+  const dataDir = ensureDataDir(options.dataDir ?? getDataDir());
+  const pidPath = getPidPath(dataDir);
+  const logPath = getLogPath(dataDir);
 
-  const existing = getRunningPid(cwd);
+  const existing = getRunningPid(dataDir);
   if (existing !== null) {
     console.log(`[sub-ok] already running (pid ${existing})`);
     return 0;
@@ -150,7 +151,7 @@ export async function startDaemon(options: {
   let child;
   try {
     child = spawn(command, args, {
-      cwd,
+      cwd: dataDir,
       env: process.env,
       detached: true,
       stdio: ["ignore", logFd, logFd],
@@ -187,13 +188,13 @@ export async function startDaemon(options: {
 }
 
 export async function stopDaemon(options: {
-  cwd?: string;
+  dataDir?: string;
   timeoutMs?: number;
 } = {}): Promise<number> {
-  const cwd = options.cwd ?? process.cwd();
+  const dataDir = options.dataDir ?? getDataDir();
   const timeoutMs = options.timeoutMs ?? 5000;
-  const pidPath = getPidPath(cwd);
-  const pid = getRunningPid(cwd);
+  const pidPath = getPidPath(dataDir);
+  const pid = getRunningPid(dataDir);
 
   if (pid === null) {
     console.log("[sub-ok] not running");
@@ -233,19 +234,19 @@ export async function stopDaemon(options: {
   return 0;
 }
 
-export function printStatus(cwd: string = process.cwd()): number {
-  const pid = getRunningPid(cwd);
+export function printStatus(dataDir: string = getDataDir()): number {
+  const pid = getRunningPid(dataDir);
   if (pid === null) {
     console.log("[sub-ok] stopped");
     return 1;
   }
   console.log(`[sub-ok] running (pid ${pid})`);
-  console.log(`[sub-ok] logs: ${getLogPath(cwd)}`);
+  console.log(`[sub-ok] logs: ${getLogPath(dataDir)}`);
   return 0;
 }
 
-export function printLogs(lines: number, cwd: string = process.cwd()): number {
-  const logPath = getLogPath(cwd);
+export function printLogs(lines: number, dataDir: string = getDataDir()): number {
+  const logPath = getLogPath(dataDir);
   if (!existsSync(logPath)) {
     console.log(`[sub-ok] no log file found (${logPath})`);
     return 0;

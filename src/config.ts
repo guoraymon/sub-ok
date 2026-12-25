@@ -1,4 +1,5 @@
 import { atomicWriteFile } from "./cache";
+import { getDataFilePath } from "./paths";
 
 export interface Subscription {
   name: string;
@@ -26,7 +27,7 @@ interface LegacyConfig extends Partial<Config> {
   ruleCacheTtlHours?: number;
 }
 
-export async function loadConfig(path = "./config.json"): Promise<Config> {
+export async function loadConfig(path = getDataFilePath("config.json")): Promise<Config> {
   const file = Bun.file(path);
   if (!(await file.exists())) {
     return { rules: [], subscriptions: [] };
@@ -107,7 +108,7 @@ export async function loadConfig(path = "./config.json"): Promise<Config> {
   };
 }
 
-export async function saveConfig(config: Config, path = "./config.json"): Promise<void> {
+export async function saveConfig(config: Config, path = getDataFilePath("config.json")): Promise<void> {
   const payload: Config = {
     ...(config.password ? { password: config.password } : {}),
     ...(config.filter ? { filter: config.filter } : {}),

@@ -1,4 +1,6 @@
-import { rename, unlink } from "node:fs/promises";
+import { mkdir, rename, unlink } from "node:fs/promises";
+import { dirname } from "node:path";
+import { getDataFilePath } from "./paths";
 
 export interface SubCacheItem {
   nodes: string[];
@@ -9,9 +11,7 @@ export interface SubCacheItem {
 
 export type CacheStore = Record<string, SubCacheItem>;
 
-const DEFAULT_CACHE_PATH = "./.cache.json";
-
-export async function loadCache(path = DEFAULT_CACHE_PATH): Promise<CacheStore> {
+export async function loadCache(path = getDataFilePath(".cache.json")): Promise<CacheStore> {
   const file = Bun.file(path);
   if (!(await file.exists())) return {};
   try {
@@ -42,6 +42,7 @@ export function atomicWriteFile(path: string, content: string): Promise<void> {
   const next = prev
     .catch(() => {})
     .then(async () => {
+      await mkdir(dirname(path), { recursive: true });
       const tmpPath = `${path}.${process.pid}.${Date.now()}.${Math.random().toString(36).slice(2)}.tmp`;
       try {
         await Bun.write(tmpPath, content);
@@ -55,6 +56,6 @@ export function atomicWriteFile(path: string, content: string): Promise<void> {
   return next;
 }
 
-export async function saveCache(store: CacheStore, path = DEFAULT_CACHE_PATH): Promise<void> {
+export async function saveCache(store: CacheStore, path = getDataFilePath(".cache.json")): Promise<void> {
   await atomicWriteFile(path, JSON.stringify(store));
 }

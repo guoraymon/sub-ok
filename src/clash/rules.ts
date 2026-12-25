@@ -1,4 +1,5 @@
 import { atomicWriteFile } from "../cache";
+import { getDataFilePath } from "../paths";
 import { safeFetchText } from "../net";
 
 export interface ProxyGroupSpec {
@@ -26,7 +27,6 @@ interface RulesetEntry {
   source: string;
 }
 
-const DEFAULT_RULES_CACHE_PATH = "./.rules-cache.json";
 const RULES_CACHE_TTL_MS = 24 * 60 * 60 * 1000;
 
 function parseProxyGroup(raw: string): ProxyGroupSpec | null {
@@ -224,7 +224,9 @@ function isValidRulesCache(val: unknown): val is RulesCache {
   );
 }
 
-export async function loadRulesCache(path = DEFAULT_RULES_CACHE_PATH): Promise<RulesCacheStore> {
+export async function loadRulesCache(
+  path = getDataFilePath(".rules-cache.json"),
+): Promise<RulesCacheStore> {
   const file = Bun.file(path);
   if (!(await file.exists())) return {};
   try {
@@ -248,7 +250,7 @@ export async function loadRulesCache(path = DEFAULT_RULES_CACHE_PATH): Promise<R
 
 export async function saveRulesCache(
   store: RulesCacheStore,
-  path = DEFAULT_RULES_CACHE_PATH,
+  path = getDataFilePath(".rules-cache.json"),
 ): Promise<void> {
   await atomicWriteFile(path, JSON.stringify(store));
 }

@@ -1,7 +1,8 @@
 import { afterEach, describe, expect, it } from "bun:test";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { homedir, tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import { getDataDir, getDataFilePath } from "./paths";
 import {
   buildRunCommand,
   getPidPath,
@@ -90,5 +91,15 @@ describe("PID & log helpers", () => {
 
     expect(readTailLines(logPath, 2)).toBe("line3\nline4");
     expect(readTailLines(logPath, 10)).toBe("line1\nline2\nline3\nline4");
+  });
+});
+
+describe("getDataDir", () => {
+  it("defaults to ~/.sub-ok and respects SUB_OK_HOME", () => {
+    expect(getDataDir({})).toBe(join(homedir(), ".sub-ok"));
+    expect(getDataDir({ SUB_OK_HOME: "/tmp/custom-sub-ok" })).toBe(resolve("/tmp/custom-sub-ok"));
+    expect(getDataFilePath("config.json", { SUB_OK_HOME: "/tmp/custom-sub-ok" })).toBe(
+      join(resolve("/tmp/custom-sub-ok"), "config.json"),
+    );
   });
 });

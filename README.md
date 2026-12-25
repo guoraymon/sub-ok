@@ -32,6 +32,7 @@ bun run start
 ## 环境变量
 
 - `PORT`：服务监听端口（默认 `3000`）
+- `SUB_OK_HOME`：数据与配置目录（默认 `~/.sub-ok`，存放 `config.json`、`.cache.json`、`.rules-cache.json`、`.sub-ok.pid`、`.sub-ok.log`）
 - `SUB_OK_PASSWORD`：管理面板访问密码（优先级高于 `config.json` 中的 `password`）。若未通过环境变量或 `config.json` 配置密码，交互式终端启动时会提示通过命令行设置并保存到 `config.json`；非交互式环境下会直接拒绝启动。
 - `TRUST_PROXY`：设为 `1` 或 `true` 时，登录限流将信任反向代理传入的 `X-Forwarded-For` 客户端 IP（默认关闭，仅在置于受信任反代后方时开启）。
 
@@ -43,7 +44,7 @@ bun run start
 # 本地编译单文件到 dist/sub-ok
 bun run build
 
-# 后台运行与管理（在当前工作目录读写 config.json / .sub-ok.pid / .sub-ok.log）
+# 后台运行与管理（默认在 ~/.sub-ok 下读写配置、缓存、PID 和日志，可通过 SUB_OK_HOME 覆盖）
 ./dist/sub-ok start       # 后台启动（首次运行若未设密码将交互式引导设置）
 ./dist/sub-ok status      # 查看运行状态
 ./dist/sub-ok logs -n 50  # 查看最近日志
