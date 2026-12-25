@@ -416,9 +416,7 @@ function buildRulesResponse(config: Config) {
     rules: config.rules.map((rule) => {
       const cached = rulesCache[rule.url];
       const effectiveGroups = cached
-        ? filteredProxies.length > 0
-          ? buildProxyGroups(filteredProxies, cached.groups).map((g) => g.name)
-          : cached.groups.map((g) => g.name)
+        ? buildProxyGroups(filteredProxies, cached.groups).map((g) => g.name)
         : [];
       return {
         ...rule,
@@ -694,7 +692,10 @@ const server = Bun.serve({
         await saveConfig(config);
         pruneCache(config.subscriptions);
         await saveCache(cache);
-        return Response.json(buildListResponse(config));
+        return Response.json({
+          ...buildListResponse(config),
+          rules: buildRulesResponse(config),
+        });
       } catch (err) {
         console.error("[sub-ok] failed to update subscription:", err);
         return Response.json({ error: "Failed to update subscription" }, { status: 500 });
@@ -828,7 +829,8 @@ const server = Bun.serve({
         return Response.json(buildRulesResponse(config));
       } catch (err) {
         console.error("[sub-ok] failed to refresh rule:", err);
-        return Response.json({ error: "Failed to refresh rule" }, { status: 500 });
+        const message = err instanceof Error && err.message ? err.message : "Failed to refresh rule";
+        return Response.json({ error: message }, { status: 500 });
       }
     }
 

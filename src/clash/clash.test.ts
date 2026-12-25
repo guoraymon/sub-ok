@@ -142,6 +142,23 @@ describe("buildClashYaml", () => {
     expect(yaml).toContain('"DOMAIN-SUFFIX,ad.com,REJECT-DROP"');
     expect(yaml).toContain('"DOMAIN-SUFFIX,bypass.com,PASS"');
   });
+
+  test("only allows no-resolve on IP/GEOIP rules", () => {
+    const yaml = buildClashYaml(
+      [],
+      [],
+      [
+        "IP-CIDR,10.0.0.0/8,DIRECT,no-resolve",
+        "GEOIP,CN,DIRECT,no-resolve",
+        "DOMAIN-SUFFIX,example.com,DIRECT,no-resolve",
+        "DST-PORT,443,DIRECT,no-resolve",
+      ],
+    );
+    expect(yaml).toContain('"IP-CIDR,10.0.0.0/8,DIRECT,no-resolve"');
+    expect(yaml).toContain('"GEOIP,CN,DIRECT,no-resolve"');
+    expect(yaml).not.toContain("example.com");
+    expect(yaml).not.toContain("DST-PORT,443");
+  });
 });
 
 describe("validateExternalUrl", () => {

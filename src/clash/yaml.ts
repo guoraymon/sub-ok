@@ -64,6 +64,14 @@ export function buildProxyGroups(
   return groups;
 }
 
+const NO_RESOLVE_RULE_TYPES = new Set([
+  "IP-CIDR",
+  "IP-CIDR6",
+  "SRC-IP-CIDR",
+  "GEOIP",
+  "IP-ASN",
+]);
+
 export function buildClashYaml(
   proxies: ClashProxy[],
   groupSpecs: ProxyGroupSpec[],
@@ -86,7 +94,9 @@ export function buildClashYaml(
     const parts = trimmed.split(",").map((p) => p.trim());
     const type = parts[0];
     if (!type || !SUPPORTED_CLASH_RULE_TYPES.has(type)) continue;
-    const target = parts.at(-1) === "no-resolve" ? parts.at(-2) : parts.at(-1);
+    const hasNoResolve = parts.at(-1) === "no-resolve";
+    if (hasNoResolve && !NO_RESOLVE_RULE_TYPES.has(type)) continue;
+    const target = hasNoResolve ? parts.at(-2) : parts.at(-1);
     if (!target || !validTargets.has(target)) continue;
     validRules.push(parts.join(","));
   }
